@@ -6,6 +6,9 @@ struct ResultsView: View {
     let level: Level
     let session: ChallengeSession
     let coinsEarned: Int
+    let xpEarned: Int
+    /// True only on the clear that finished off every stage of the course.
+    let becameMaster: Bool
     let next: Level?
     let onNext: (Level) -> Void
     let onReplay: () -> Void
@@ -15,11 +18,9 @@ struct ResultsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var starsShown = 0
 
-    private var isMasterStage: Bool { level.next == nil }
-
     private var headline: String {
         guard session.passed else { return "Not on the beat yet" }
-        if isMasterStage { return "\(level.track.title) Guitar Master!" }
+        if becameMaster { return "\(level.track.title) Guitar Master!" }
         if session.misses == 0 { return session.isTimed ? "Perfect timing!" : "Flawless!" }
         return ["Stage cleared!", "Stage cleared!", "Nice playing!", "Awesome!"][session.stars]
     }
@@ -112,7 +113,7 @@ struct ResultsView: View {
                     stat("×\(session.bestCombo)", "best combo")
                     stat("\(level.bpm ?? 0)", "BPM")
                 } else {
-                    stat("+\(session.stars * 100)", "XP")
+                    stat("+\(xpEarned)", "XP")
                     stat("×\(session.bestCombo)", "best combo")
                     stat("\(session.misses)", session.misses == 1 ? "miss" : "misses")
                 }
@@ -138,7 +139,7 @@ struct ResultsView: View {
 
     private var actions: some View {
         VStack(spacing: 18) {
-            if session.passed, isMasterStage {
+            if session.passed, becameMaster {
                 Text("You cleared all two hundred stages. From here the real work is the part no app can hear: tone, feel, and music of your own.")
                     .font(.game(.body, weight: .medium))
                     .multilineTextAlignment(.center)

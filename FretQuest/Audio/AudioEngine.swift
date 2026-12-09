@@ -23,6 +23,8 @@ final class AudioEngine {
     @ObservationIgnored private let source: AVAudioSourceNode
     @ObservationIgnored private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
     @ObservationIgnored private var isWired = false
+    /// True from `startMic` until `stopMic`, even while an interruption has the mic stopped.
+    @ObservationIgnored private var wantsMic = false
 
     init() {
         let synth = self.synth
@@ -34,35 +36,69 @@ final class AudioEngine {
             return noErr
         }
 
-        // The system resets the engine when headphones are plugged in or the mic starts.
-        NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: output, queue: .main
-        ) { [weak self] _ in
-            self?.start()
+        // The system stops and resets both engines when headphones are plugged in,
+        // the session category changes, or the input route changes.
+        let center = NotificationCenter.default
+        for engine in [output, input] {
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+                self?.start()
+            }
+        }
+        // A phone call or alarm stops both engines; pick up again when it is over.
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self,
+                  let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            switch type {
+            case .began:
+                if micStatus == .listening { micStatus = .off }
+            case .ended:
+                let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt)
+                    .map { AVAudioSession.InterruptionOptions(rawValue: $0) } ?? []
+                // Without shouldResume, wait until the app comes back to the front.
+                if options.contains(.shouldResume) { start() }
+            @unknown default:
+                break
+            }
         }
     }
 
+    /// Starts the speaker side if it is stopped, and the mic again if a stage still wants it.
     func start() {
-        guard !output.isRunning else { return }
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-            try session.setActive(true)
-            // Build the audio graph only once the session is ready for it.
-            if !isWired {
-                output.attach(source)
-                output.connect(source, to: output.mainMixerNode, format: format)
-                isWired = true
+        if !output.isRunning {
+            do {
+                try activateSession()
+                // Build the audio graph only once the session is ready for it.
+                if !isWired {
+                    output.attach(source)
+                    output.connect(source, to: output.mainMixerNode, format: format)
+                    isWired = true
+                }
+                try output.start()
+            } catch {
+                print("Audio could not start: \(error)")
             }
-            try output.start()
-        } catch {
-            print("Audio could not start: \(error)")
         }
+        if wantsMic, !input.isRunning { listen() }
+    }
+
+    /// Playback only, mixed with the player's own music, until the mic is needed.
+    /// With the mic on, A2DP keeps Bluetooth headphones on high-quality output
+    /// (the mic itself is then the phone's).
+    private func activateSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        if wantsMic {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+        } else {
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        }
+        try session.setActive(true)
     }
 
     // MARK: Microphone
 
     /// Asks for permission if needed, then starts listening. Check `micStatus` afterwards.
+    @MainActor
     func startMic() async {
         guard micStatus != .listening else { return }
         guard await AVAudioApplication.requestRecordPermission() else {
@@ -70,6 +106,19 @@ final class AudioEngine {
             return
         }
 
+        wantsMic = true
+        do {
+            try activateSession()
+        } catch {
+            wantsMic = false
+            micStatus = .unavailable
+            return
+        }
+        listen()
+    }
+
+    /// (Re)installs the tap with the current input format and starts the input engine.
+    private func listen() {
         let node = input.inputNode
         let format = node.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
@@ -103,14 +152,16 @@ final class AudioEngine {
     }
 
     func stopMic() {
-        guard micStatus == .listening else {
-            micStatus = .off
-            return
+        if micStatus == .listening || input.isRunning {
+            input.inputNode.removeTap(onBus: 0)
+            input.stop()
+            lastFrame = AnalysisFrame()
         }
-        input.inputNode.removeTap(onBus: 0)
-        input.stop()
         micStatus = .off
-        lastFrame = AnalysisFrame()
+        guard wantsMic else { return }
+        wantsMic = false
+        // Back to playback only, so the player's music can carry on.
+        try? activateSession()
     }
 
     // MARK: Playing

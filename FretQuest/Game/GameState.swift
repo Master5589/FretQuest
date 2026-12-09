@@ -96,8 +96,11 @@ final class GameState {
 
     var xp: Int { levels.reduce(0) { $0 + (stars[$1.id] ?? 0) } * 100 }
 
-    /// Clearing the last stage earns the master title for that guitar.
-    var isMaster: Bool { levels.last.map { (stars[$0.id] ?? 0) > 0 } ?? false }
+    /// Three stars on every stage of this guitar's course.
+    var maxXP: Int { levels.count * 3 * 100 }
+
+    /// Clearing every stage earns the master title for that guitar.
+    var isMaster: Bool { !levels.isEmpty && levels.allSatisfy { (stars[$0.id] ?? 0) > 0 } }
 
     var rank: String {
         if isMaster { return "\(track.title) Guitar Master" }

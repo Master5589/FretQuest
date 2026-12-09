@@ -142,6 +142,11 @@ struct HomeView: View {
                         .tint(game.theme.accent)
                     Text("\(game.xp) XP · \(next.title) at \(next.xp)")
                         .font(.game(.caption, weight: .semibold))
+                } else if game.xp < game.maxXP {
+                    ProgressView(value: Double(game.xp), total: Double(game.maxXP))
+                        .tint(game.theme.accent)
+                    Text("\(game.xp) XP · three-star every stage at \(game.maxXP)")
+                        .font(.game(.caption, weight: .semibold))
                 } else {
                     Text("\(game.xp) XP · every stage three-starred!")
                         .font(.game(.caption, weight: .semibold))

@@ -9,6 +9,8 @@ struct LevelFlowView: View {
     @State private var finished: ChallengeSession?
     @State private var attempt = 0
     @State private var coinsEarned = 0
+    @State private var xpEarned = 0
+    @State private var becameMaster = false
 
     enum Phase { case lesson, challenge, results }
 
@@ -21,7 +23,10 @@ struct LevelFlowView: View {
             case .challenge:
                 ChallengeView(level: level, onFinish: { session in
                     // A timed stage only counts once enough of it lands on the beat.
+                    let xpBefore = game.xp, wasMaster = game.isMaster
                     coinsEarned = session.passed ? game.record(level: level, stars: session.stars) : 0
+                    xpEarned = game.xp - xpBefore
+                    becameMaster = !wasMaster && game.isMaster
                     finished = session
                     go(.results)
                 }, onClose: close)
@@ -31,6 +36,7 @@ struct LevelFlowView: View {
                 if let finished {
                     ResultsView(
                         level: level, session: finished, coinsEarned: coinsEarned,
+                        xpEarned: xpEarned, becameMaster: becameMaster,
                         next: level.next,
                         onNext: { next in
                             withAnimation(.easeInOut(duration: 0.25)) {
