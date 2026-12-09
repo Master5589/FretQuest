@@ -25,6 +25,13 @@ final class GameState {
         didSet { UserDefaults.standard.set(Array(ownedSkins), forKey: "ownedSkins") }
     }
 
+    /// Days in a row with at least one stage played, as of `lastPracticeDay`.
+    var streak: Int { didSet { UserDefaults.standard.set(streak, forKey: "streak") } }
+    var lastPracticeDay: Date? { didSet { UserDefaults.standard.set(lastPracticeDay, forKey: "lastPracticeDay") } }
+    var remindersOn: Bool { didSet { UserDefaults.standard.set(remindersOn, forKey: "remindersOn") } }
+    /// When the daily reminder goes off, in minutes after midnight.
+    var reminderMinute: Int { didSet { UserDefaults.standard.set(reminderMinute, forKey: "reminderMinute") } }
+
     static let coinsPerStar = 5
 
     init() {
@@ -42,6 +49,32 @@ final class GameState {
         ownedSkins = Set(defaults.stringArray(forKey: "ownedSkins") ?? []).union([GuitarSkin.all[0].id, skin])
         inputMode = InputMode(rawValue: defaults.string(forKey: "inputMode") ?? "") ?? .touch
         hasOnboarded = defaults.bool(forKey: "hasOnboarded")
+        streak = defaults.integer(forKey: "streak")
+        lastPracticeDay = defaults.object(forKey: "lastPracticeDay") as? Date
+        remindersOn = defaults.bool(forKey: "remindersOn")
+        reminderMinute = defaults.object(forKey: "reminderMinute") as? Int ?? 18 * 60
+    }
+
+    // MARK: Daily streak
+
+    /// The streak as it stands now: it survives until the end of the day after you last played.
+    var currentStreak: Int {
+        guard let last = lastPracticeDay,
+              let days = Calendar.current.dateComponents([.day], from: last, to: Calendar.current.startOfDay(for: .now)).day
+        else { return 0 }
+        return days <= 1 ? streak : 0
+    }
+
+    var practicedToday: Bool { lastPracticeDay.map(Calendar.current.isDateInToday) ?? false }
+
+    /// Counts today towards the streak. Returns the new streak the first time
+    /// it is called on a day, and nil after that.
+    @discardableResult
+    func markPracticed() -> Int? {
+        guard !practicedToday else { return nil }
+        streak = currentStreak + 1
+        lastPracticeDay = Calendar.current.startOfDay(for: .now)
+        return streak
     }
 
     var theme: Theme { Theme.all.first { $0.id == themeID } ?? Theme.all[0] }

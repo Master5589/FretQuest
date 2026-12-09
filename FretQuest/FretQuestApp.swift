@@ -19,7 +19,10 @@ struct FretQuestApp: App {
             .environment(audio)
             .preferredColorScheme(.dark)
             .onChange(of: scenePhase, initial: true) { _, phase in
-                if phase == .active { audio.start() }
+                if phase == .active {
+                    audio.start()
+                    PracticeReminder.schedule(for: game)
+                }
             }
         }
     }

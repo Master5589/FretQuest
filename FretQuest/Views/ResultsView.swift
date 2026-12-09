@@ -9,6 +9,8 @@ struct ResultsView: View {
     let xpEarned: Int
     /// True only on the clear that finished off every stage of the course.
     let becameMaster: Bool
+    /// The streak this stage just reached, on the first stage of the day.
+    let newStreak: Int?
     let next: Level?
     let onNext: (Level) -> Void
     let onReplay: () -> Void
@@ -117,6 +119,14 @@ struct ResultsView: View {
                     stat("×\(session.bestCombo)", "best combo")
                     stat("\(session.misses)", session.misses == 1 ? "miss" : "misses")
                 }
+            }
+            if let newStreak {
+                Label(newStreak == 1 ? "Day 1 of your streak. Come back tomorrow for day 2."
+                                     : "\(newStreak)-day streak! Come back tomorrow for day \(newStreak + 1).",
+                      systemImage: "flame.fill")
+                    .font(.game(.footnote, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity)
             }
             if coinsEarned > 0 {
                 HStack(spacing: 8) {

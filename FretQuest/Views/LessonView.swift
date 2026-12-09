@@ -11,6 +11,7 @@ struct LevelFlowView: View {
     @State private var coinsEarned = 0
     @State private var xpEarned = 0
     @State private var becameMaster = false
+    @State private var newStreak: Int?
 
     enum Phase { case lesson, challenge, results }
 
@@ -27,6 +28,9 @@ struct LevelFlowView: View {
                     coinsEarned = session.passed ? game.record(level: level, stars: session.stars) : 0
                     xpEarned = game.xp - xpBefore
                     becameMaster = !wasMaster && game.isMaster
+                    // Any finished stage counts as practice, passed or not.
+                    newStreak = game.markPracticed()
+                    PracticeReminder.schedule(for: game)
                     finished = session
                     go(.results)
                 }, onClose: close)
@@ -36,7 +40,7 @@ struct LevelFlowView: View {
                 if let finished {
                     ResultsView(
                         level: level, session: finished, coinsEarned: coinsEarned,
-                        xpEarned: xpEarned, becameMaster: becameMaster,
+                        xpEarned: xpEarned, becameMaster: becameMaster, newStreak: newStreak,
                         next: level.next,
                         onNext: { next in
                             withAnimation(.easeInOut(duration: 0.25)) {

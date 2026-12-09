@@ -364,15 +364,19 @@ private struct StepChips: View {
     let results: [StepResult]   // empty for untimed stages
     let accent: Color
 
+    private static let hit = Color(red: 0.35, green: 0.95, blue: 0.50)
+    private static let offBeat = Color(red: 1.0, green: 0.70, blue: 0.25)
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(level.steps.indices, id: \.self) { i in
+                        let done = i < index
+                        let good = i >= results.count || results[i] == .onBeat
                         HStack(spacing: 4) {
-                            if i < index {
+                            if done {
                                 // A tick for a step played right, a cross for one off the beat.
-                                let good = i >= results.count || results[i] == .onBeat
                                 Image(systemName: good ? "checkmark" : "xmark")
                                     .font(.system(size: 11, weight: .black))
                             }
@@ -381,10 +385,12 @@ private struct StepChips: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
+                        // Played notes light up green, so progress reads even with the sound off.
                         .background(
-                            i == index ? accent : i < index ? Color.white.opacity(0.35) : Color.white.opacity(0.14),
+                            i == index ? accent : done ? (good ? Self.hit : Self.offBeat) : Color.white.opacity(0.14),
                             in: Capsule())
-                        .foregroundStyle(i == index ? .black : .white)
+                        .foregroundStyle(i == index || done ? .black : .white)
+                        .animation(.easeOut(duration: 0.15), value: done)
                         .id(i)
                     }
                 }

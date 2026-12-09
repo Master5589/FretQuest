@@ -5,6 +5,8 @@ struct OnboardingView: View {
     @Environment(GameState.self) private var game
     @Environment(AudioEngine.self) private var audio
     @State private var hasPickedGuitar = false
+    /// After "I have a guitar": tune up before the first stage.
+    @State private var isTuning = false
 
     /// Your own one-line reason for making this app. Shown under the intro when it is not empty.
     static let creatorNote = ""
@@ -12,66 +14,108 @@ struct OnboardingView: View {
     var body: some View {
         ZStack {
             ThemeBackground(theme: game.theme)
-            // Sideways: who we are on the left, the choices on the right.
-            HStack(spacing: 24) {
-                ScrollView {
-                    VStack(spacing: 14) {
-                        Mascot(color: game.theme.accent, size: 100)
-                        Text("FretQuest")
-                            .font(.game(.largeTitle))
-                        Text("Learning guitar alone is hard: nobody tells you if you played it right. FretQuest teaches you a skill, hands you a riff, and listens while you play it.")
-                            .font(.game(.body, weight: .medium))
-                            .multilineTextAlignment(.center)
-                        if !Self.creatorNote.isEmpty {
-                            Text(Self.creatorNote)
-                                .font(.game(.callout, weight: .medium))
-                                .italic()
-                                .multilineTextAlignment(.center)
-                        }
-                    }
-                    .padding(.vertical, 16)
-                }
-                .scrollIndicators(.hidden)
-                .frame(maxWidth: .infinity)
-
-                ScrollView {
-                    VStack(spacing: 12) {
-                        if hasPickedGuitar {
-                            Text("How do you want to play?")
-                                .font(.game(.headline))
-                            choice(symbol: "mic.fill", title: "I have a guitar",
-                                   detail: "FretQuest uses the microphone to check your notes. The sound never leaves this device.",
-                                   color: game.theme.accent) {
-                                Task { await finish(with: .mic) }
-                            }
-                            choice(symbol: "hand.tap.fill", title: "No guitar yet",
-                                   detail: "Play the built-in touch fretboard instead. You can switch any time.",
-                                   color: .white) {
-                                Task { await finish(with: .touch) }
-                            }
-                        } else {
-                            Text("Which guitar are you learning?")
-                                .font(.game(.headline))
-                            ForEach(Track.allCases) { track in
-                                choice(symbol: track.symbol, art: track, title: track.title,
-                                       detail: track.pitch + " 200 stages. You can switch any time.",
-                                       color: track == .electric ? game.theme.accent : .white) {
-                                    game.track = track
-                                    withAnimation { hasPickedGuitar = true }
-                                }
-                            }
-                        }
-                    }
-                    .card(padding: 14)
-                    .padding(.vertical, 12)
-                }
-                .scrollIndicators(.hidden)
-                .frame(maxWidth: .infinity)
+            if isTuning {
+                tuningStep
+            } else {
+                welcome
             }
-            .padding(.horizontal, 20)
-            .frame(maxWidth: 1000)
         }
         .foregroundStyle(.white)
+    }
+
+    /// An out-of-tune string reads as a wrong note, which feels like the app cannot hear you.
+    private var tuningStep: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("First, tune up")
+                            .font(.game(.title2))
+                        Text("Even a slightly out-of-tune string sounds like a wrong note, and FretQuest won't count it. Pluck each string until the needle turns green.")
+                            .font(.game(.footnote, weight: .medium))
+                    }
+                    Spacer(minLength: 0)
+                    VStack(spacing: 6) {
+                        Button {
+                            game.hasOnboarded = true
+                        } label: {
+                            Label("I'm in tune", systemImage: "checkmark")
+                        }
+                        .buttonStyle(ArcadeButtonStyle(color: game.theme.accent))
+                        Button("Skip for now") { game.hasOnboarded = true }
+                            .font(.game(.footnote, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.8))
+                    }
+                }
+                // Starts its own listening; the mic is already on from the permission ask.
+                TunerView(accent: game.theme.accent)
+            }
+            .padding(.vertical, 12)
+        }
+        .scrollIndicators(.hidden)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 1000)
+    }
+
+    private var welcome: some View {
+        // Sideways: who we are on the left, the choices on the right.
+        HStack(spacing: 24) {
+            ScrollView {
+                VStack(spacing: 14) {
+                    Mascot(color: game.theme.accent, size: 100)
+                    Text("FretQuest")
+                        .font(.game(.largeTitle))
+                    Text("Learning guitar alone is hard: nobody tells you if you played it right. FretQuest teaches you a skill, hands you a riff, and listens while you play it.")
+                        .font(.game(.body, weight: .medium))
+                        .multilineTextAlignment(.center)
+                    if !Self.creatorNote.isEmpty {
+                        Text(Self.creatorNote)
+                            .font(.game(.callout, weight: .medium))
+                            .italic()
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .padding(.vertical, 16)
+            }
+            .scrollIndicators(.hidden)
+            .frame(maxWidth: .infinity)
+
+            ScrollView {
+                VStack(spacing: 12) {
+                    if hasPickedGuitar {
+                        Text("How do you want to play?")
+                            .font(.game(.headline))
+                        choice(symbol: "mic.fill", title: "I have a guitar",
+                               detail: "FretQuest uses the microphone to check your notes. The sound never leaves this device.",
+                               color: game.theme.accent) {
+                            Task { await finish(with: .mic) }
+                        }
+                        choice(symbol: "hand.tap.fill", title: "No guitar yet",
+                               detail: "Play the built-in touch fretboard instead. You can switch any time.",
+                               color: .white) {
+                            Task { await finish(with: .touch) }
+                        }
+                    } else {
+                        Text("Which guitar are you learning?")
+                            .font(.game(.headline))
+                        ForEach(Track.allCases) { track in
+                            choice(symbol: track.symbol, art: track, title: track.title,
+                                   detail: track.pitch + " 200 stages. You can switch any time.",
+                                   color: track == .electric ? game.theme.accent : .white) {
+                                game.track = track
+                                withAnimation { hasPickedGuitar = true }
+                            }
+                        }
+                    }
+                }
+                .card(padding: 14)
+                .padding(.vertical, 12)
+            }
+            .scrollIndicators(.hidden)
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 1000)
     }
 
     private func choice(symbol: String, art: Track? = nil, title: String, detail: String, color: Color,
@@ -105,8 +149,13 @@ struct OnboardingView: View {
         if mode == .mic {
             // Ask now, right after explaining why. If the answer is no, touch still works.
             await audio.startMic()
-            game.inputMode = audio.micStatus == .listening ? .mic : .touch
-            audio.stopMic()
+            if audio.micStatus == .listening {
+                game.inputMode = .mic
+                // Leave the mic on: the tuner picks it up, and stops it when onboarding ends.
+                withAnimation { isTuning = true }
+                return
+            }
+            game.inputMode = .touch
         } else {
             game.inputMode = .touch
         }

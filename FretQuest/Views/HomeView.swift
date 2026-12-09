@@ -7,6 +7,7 @@ struct HomeView: View {
     @State private var showShop = false
     @State private var showGuide = false
     @State private var cover: Cover?
+    @State private var reminderNote: String?
 
     /// The pages that cover the map: a stage, or the Pedal Lab.
     enum Cover {
@@ -154,6 +155,8 @@ struct HomeView: View {
             }
             .accessibilityElement(children: .combine)
 
+            streakPanel
+
             Picker("Guitar", selection: $game.track) {
                 ForEach(Track.allCases) { track in
                     Label(track.title, systemImage: track.symbol).tag(track)
@@ -168,6 +171,57 @@ struct HomeView: View {
             .pickerStyle(.segmented)
         }
         .card(padding: 14)
+    }
+
+    /// The daily streak, and the reminder that keeps it going.
+    private var streakPanel: some View {
+        @Bindable var game = game
+        let streak = game.currentStreak
+        return VStack(alignment: .leading, spacing: 6) {
+            Label(streak == 0 ? "Play a stage to start a streak"
+                  : game.practicedToday ? "\(streak)-day streak"
+                  : "\(streak)-day streak · play today to keep it",
+                  systemImage: "flame.fill")
+                .font(.game(.footnote))
+                .foregroundStyle(streak > 0 ? .orange : .white)
+                .accessibilityLabel(streak == 0 ? "No streak yet" : "\(streak) day streak")
+
+            Toggle("Daily reminder", isOn: $game.remindersOn)
+                .font(.game(.footnote, weight: .semibold))
+                .tint(game.theme.accent)
+            if game.remindersOn {
+                DatePicker("Remind me at", selection: reminderTime, displayedComponents: .hourAndMinute)
+                    .font(.game(.footnote, weight: .semibold))
+            }
+            if let reminderNote {
+                Text(reminderNote)
+                    .font(.game(.caption, weight: .semibold))
+            }
+        }
+        .onChange(of: game.remindersOn) { _, on in
+            reminderNote = nil
+            guard on else { return PracticeReminder.schedule(for: game) }
+            Task {
+                if await PracticeReminder.requestPermission() {
+                    PracticeReminder.schedule(for: game)
+                } else {
+                    game.remindersOn = false
+                    reminderNote = "Notifications are off for FretQuest. You can allow them in Settings."
+                }
+            }
+        }
+        .onChange(of: game.reminderMinute) { PracticeReminder.schedule(for: game) }
+    }
+
+    /// The reminder time as a date for the picker, stored as minutes after midnight.
+    private var reminderTime: Binding<Date> {
+        Binding {
+            Calendar.current.date(bySettingHour: game.reminderMinute / 60, minute: game.reminderMinute % 60,
+                                  second: 0, of: .now) ?? .now
+        } set: { date in
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+            game.reminderMinute = (parts.hour ?? 18) * 60 + (parts.minute ?? 0)
+        }
     }
 
     // MARK: The road
