@@ -1,0 +1,368 @@
+import Foundation
+import Observation
+
+enum InputMode: String {
+    case touch   // play the on-screen fretboard
+    case mic     // play a real guitar, checked through the microphone
+}
+
+/// How a step turned out in a stage that is played to a beat.
+enum StepResult {
+    case onBeat
+    case early
+    case late    // played after its beat, or not played at all
+}
+
+/// Tracks one run through a level's riff: which step is next, hits, misses and combo.
+///
+/// Easy stages wait for you. Timed stages do not: every step is due at a set
+/// moment, and the run moves on whether or not you played it. All times are in
+/// seconds on the device's uptime clock, the same clock audio buffers use.
+@Observable
+final class ChallengeSession {
+    let level: Level
+
+    private(set) var index = 0
+    private(set) var misses = 0                  // wrong notes (untimed) or steps off the beat (timed)
+    private(set) var stepMisses = 0
+    private(set) var combo = 0
+    private(set) var bestCombo = 0
+    private(set) var hitCount = 0                // changes drive haptics and animation
+    private(set) var missCount = 0
+    private(set) var wrongCount = 0              // wrong notes or taps only; makes the fretboard shake
+    private(set) var placed: Set<FretPos> = []   // fingers down for the current chord (touch mode)
+    private(set) var strummed: Set<Int> = []
+    private(set) var results: [StepResult] = []  // timed stages: one entry per finished step
+    private(set) var startTime: Double?          // timed stages: when the first step is due
+    /// Timed stages: how far from its beat each played step landed, in seconds (negative = early).
+    @ObservationIgnored private(set) var offsets: [Double] = []
+    var nudge: String?
+
+    /// Makes a sound: (where on the fretboard, delay in seconds).
+    @ObservationIgnored var play: (FretPos, Double) -> Void = { _, _ in }
+    /// The mic is ignored until this time, so the app never grades its own demo.
+    @ObservationIgnored var micPausedUntil = 0.0
+    /// Listening through the microphone needs a little more slack than a tap on glass.
+    @ObservationIgnored var usesMic = false
+
+    // How many analysis frames in a row agreed (about 45 ms each).
+    @ObservationIgnored private var rightStreak = 0
+    @ObservationIgnored private var firstHeard = 0.0
+    @ObservationIgnored private var wrongStreak = 0
+    @ObservationIgnored private var wrongNote = -1
+    @ObservationIgnored private var countedWrongNote = -1
+    @ObservationIgnored private var justPlayed: Set<Int> = []       // note names in the step just finished
+    @ObservationIgnored private var recentlyPlayed: [Set<Int>] = [] // the last few steps, possibly still ringing
+
+    // When a step shares a note with an earlier one (the same note twice, say),
+    // the old sound could pass for the new one. So wait for a new pluck.
+    @ObservationIgnored private var needsAttack = false
+    @ObservationIgnored private var quietest = Float.infinity
+    @ObservationIgnored private var dullest = Float.infinity
+    @ObservationIgnored private var faintest = Float.infinity
+    @ObservationIgnored private var steadiest = Float.infinity
+    @ObservationIgnored private var settling = 0
+    /// True when the wait for a new pluck is because older sound shares a note with this step.
+    @ObservationIgnored private var oldSoundShared = false
+    /// True just after a step was skipped: whatever is sounding right now is too old to count.
+    @ObservationIgnored private var staleChecks = 0
+
+    init(level: Level) { self.level = level }
+
+    var current: Step? { index < level.steps.count ? level.steps[index] : nil }
+    var isFinished: Bool { index >= level.steps.count }
+
+    var fingersPlaced: Bool {
+        guard case .chord(let chord) = current else { return false }
+        // Strumming stages train the strumming hand, so the chord shape is held for you.
+        return level.strokes != nil || placed.isSuperset(of: chord.fingered)
+    }
+
+    // MARK: Keeping time
+
+    var isTimed: Bool { level.bpm != nil }
+    var secondsPerBeat: Double { 60 / Double(level.bpm ?? 60) }
+
+    /// How far from the beat a step may land and still count, in seconds either side.
+    var tolerance: Double {
+        let base = min(max(0.3 * secondsPerBeat, 0.15), 0.22)
+        return usesMic ? base + 0.08 : base
+    }
+
+    /// When a step is due. Nil until the count-in has started.
+    func dueTime(_ step: Int) -> Double? {
+        guard let startTime, step < level.steps.count else { return nil }
+        return startTime + level.beatOffsets[step] * secondsPerBeat
+    }
+
+    /// Starts the count-in. The first step is due `Level.countIn` beats later.
+    func begin(at now: Double) {
+        guard isTimed, startTime == nil else { return }
+        startTime = now + Level.countIn * secondsPerBeat
+    }
+
+    /// Call often. Moves past any step whose beat has gone by unplayed.
+    func tick(_ now: Double) {
+        while let due = dueTime(index), let step = current, now > due + tolerance + recognitionTime(step) {
+            advance(.late, wasPlayed: false)
+        }
+    }
+
+    /// How long after a pluck the microphone needs before the step can be
+    /// recognised. A step is only given up on once that time has also passed.
+    private func recognitionTime(_ step: Step) -> Double {
+        guard usesMic else { return 0 }
+        switch step {
+        case .note(let position): return Self.noteDelay(position.midi) + 0.2
+        case .chord: return Self.chordDelay + 0.3
+        }
+    }
+
+    var onBeatCount: Int { results.filter { $0 == .onBeat }.count }
+    var accuracy: Double { level.steps.isEmpty ? 0 : Double(onBeatCount) / Double(level.steps.count) }
+
+    /// Easy stages are cleared by finishing them. Timed stages need enough steps on the beat.
+    var passed: Bool { isTimed ? accuracy >= level.passMark : true }
+
+    var stars: Int {
+        guard isTimed else { return misses <= 1 ? 3 : misses <= 4 ? 2 : 1 }
+        guard passed else { return 0 }
+        return accuracy >= 0.95 ? 3 : accuracy >= 0.8 ? 2 : 1
+    }
+
+    // MARK: Touch fretboard
+
+    func tap(_ position: FretPos, at now: Double) {
+        guard let current else { return }
+        play(position, 0)
+        switch current {
+        case .note(let target):
+            if position.midi == target.midi { played(at: now) } else { wrong() }
+        case .chord(let chord):
+            if chord.fingered.contains(position) { placed.insert(position) } else { wrong() }
+        }
+    }
+
+    /// `down` is the way the finger was moving when it crossed this string.
+    func strum(string: Int, delay: Double, down: Bool, at now: Double) {
+        guard case .chord(let chord) = current else { return }
+        guard fingersPlaced else {
+            nudge = "Put your fingers down for \(chord.name) first."
+            return
+        }
+        guard chord.frets[string] >= 0 else { return }
+        play(FretPos(string: string, fret: chord.frets[string]), delay)
+        strummed.insert(string)
+        guard strummed.isSuperset(of: chord.soundingStrings) else { return }
+        if let wanted = level.strokes?[index], wanted != (down ? .down : .up) {
+            strummed = []
+            nudge = wanted == .down ? "That went up. This strum goes down." : "That went down. This strum goes up."
+            wrong()
+        } else if !played(at: now) {
+            strummed = []   // far too soon to count; strum again nearer the beat
+        }
+    }
+
+    // MARK: Real guitar
+
+    func hear(_ frame: AnalysisFrame) {
+        guard let current, frame.time >= micPausedUntil else { return }
+        guard frame.level > PitchDetector.silenceLevel else {
+            rightStreak = 0; wrongStreak = 0; countedWrongNote = -1
+            needsAttack = false
+            return
+        }
+
+        var mismatch: Float = 1
+        var targetHeard = false
+        if case .note(let target) = current {
+            mismatch = frame.mismatch(forMidi: target.midi)
+            targetHeard = frame.contains(note: target.midi)
+        }
+
+        if staleChecks > 0 {
+            // This step only just came up because the last one was skipped. If
+            // its note is already sounding, that sound began before its turn,
+            // so it cannot count: wait for a fresh pluck.
+            staleChecks -= 1
+            var alreadySounding = targetHeard
+            if case .chord(let chord) = current {
+                alreadySounding = ChordMatcher.matches(frame.chroma, target: chord, vocabulary: level.chords)
+            }
+            if alreadySounding {
+                staleChecks = 0
+                needsAttack = true
+                quietest = .infinity; dullest = .infinity; faintest = .infinity; steadiest = .infinity
+            }
+        }
+
+        if needsAttack {
+            // A new pluck shows up in at least one of four ways.
+            // 1. The sound gets louder.
+            let louder = frame.level > quietest * 1.15
+            // 2. It gets brighter while also getting a little louder (an overdriven
+            //    amp hides most of the change in loudness). The loudness part
+            //    matters: a fading note slowly brightens as room noise takes
+            //    over, and that drift alone is not a pluck.
+            let brighter = frame.brightness > dullest * 1.25 && frame.level > quietest * 1.06
+            // 3. The part of the sound that matches the target note gets louder.
+            let targetPower = frame.level * frame.level * max(0, 1 - mismatch)
+            let targetLouder = targetPower > max(faintest * 1.5, 1e-7)
+            // 4. The steady repeating pattern of a ringing string is broken for a moment.
+            var probe = mismatch
+            if case .chord(let chord) = current, let lowest = chord.positions.first {
+                probe = frame.mismatch(forMidi: lowest.midi)
+            }
+            let disturbed = probe > steadiest + 0.25
+
+            quietest = min(quietest, frame.level)
+            dullest = min(dullest, frame.brightness)
+            faintest = min(faintest, targetPower)
+            steadiest = min(steadiest, probe)
+            guard louder || brighter || targetLouder || disturbed else { return }
+            needsAttack = false
+            // Give the new sound a moment to fill the slice being judged.
+            // Chords are judged over a longer slice than single notes.
+            if case .chord = current { settling = 4 } else { settling = 2 }
+        }
+        if settling > 0 {
+            settling -= 1
+            return
+        }
+
+        switch current {
+        case .note(let target):
+            if targetHeard {
+                wrongStreak = 0
+                if rightStreak == 0 { firstHeard = frame.time }
+                rightStreak += 1
+                if rightStreak >= 2 { heardCurrentStep(at: firstHeard - Self.noteDelay(target.midi)) }
+                return
+            }
+            rightStreak = 0
+            guard !isTimed else { return }   // timed stages score the beat, not stray notes
+            // A wrong note only counts when it is really there (two ringing
+            // strings can blend into a phantom pitch), it is held, and it is
+            // not just an earlier step still ringing.
+            guard let midi = frame.midi, frame.contains(note: Int(midi.rounded())) else {
+                wrongStreak = 0
+                return
+            }
+            let heard = Pitch.pitchClass(Int(midi.rounded()))
+            if heard == wrongNote { wrongStreak += 1 } else { wrongNote = heard; wrongStreak = 1 }
+            if wrongStreak == 6, heard != countedWrongNote, !recentlyPlayed.contains(where: { $0.contains(heard) }) {
+                countedWrongNote = heard
+                wrong()
+            }
+
+        case .chord(let chord):
+            if ChordMatcher.matches(frame.chroma, target: chord, vocabulary: level.chords) {
+                if rightStreak == 0 { firstHeard = frame.time }
+                rightStreak += 1
+                if rightStreak >= 3 { heardCurrentStep(at: firstHeard - Self.chordDelay) }
+            } else {
+                rightStreak = 0
+            }
+        }
+    }
+
+    /// Roughly how long after a pluck the detector first recognises a note:
+    /// it needs about a dozen cycles of the note plus a short slice of audio.
+    static func noteDelay(_ midi: Int) -> Double {
+        12 / Double(Pitch.frequency(Float(midi))) + 0.01
+    }
+
+    /// Chords are judged over a longer stretch of sound, so they take longer to recognise.
+    static let chordDelay = 0.11
+
+    private func heardCurrentStep(at time: Double) {
+        // When older sound shares a note with this step, a detection well ahead
+        // of the beat is more likely that old sound than an early attempt, so
+        // it is ignored rather than marked early.
+        var ignore = false
+        if isTimed, oldSoundShared, let due = dueTime(index), time - due < -tolerance { ignore = true }
+        if ignore || !played(at: time) {
+            // Heard far ahead of its beat: that was not an attempt at this step.
+            // Wait for a fresh pluck before listening for it again.
+            rightStreak = 0
+            needsAttack = true
+            quietest = .infinity; dullest = .infinity; faintest = .infinity; steadiest = .infinity
+        }
+    }
+
+    // MARK: Scoring
+
+    /// The current step was played correctly at this moment.
+    /// Returns false if that was too far ahead of the beat to be judged at all.
+    @discardableResult
+    private func played(at time: Double) -> Bool {
+        guard isTimed else {
+            advance(.onBeat, wasPlayed: true)
+            return true
+        }
+        guard let due = dueTime(index) else { return false }   // still before the count-in
+        let offset = time - due
+        // More than a beat early is noodling during a count-in or a long chord, not an attempt.
+        if offset < -(tolerance + secondsPerBeat) { return false }
+        offsets.append(offset)
+        advance(abs(offset) <= tolerance ? .onBeat : offset < 0 ? .early : .late, wasPlayed: true)
+        return true
+    }
+
+    private func advance(_ result: StepResult, wasPlayed: Bool) {
+        let finished = current
+        if wasPlayed {
+            justPlayed = finished?.pitchClasses ?? []
+            recentlyPlayed = Array((recentlyPlayed + [justPlayed]).suffix(4))
+        }
+        if isTimed { results.append(result) }
+        if result == .onBeat {
+            combo += 1
+            bestCombo = max(bestCombo, combo)
+            hitCount += 1
+        } else {
+            misses += 1
+            missCount += 1
+            combo = 0
+        }
+        index += 1
+        stepMisses = 0
+        // Playing the same chord again? Your fingers are already there.
+        if case .chord(let last) = finished, case .chord(let next) = current, last == next {} else { placed = [] }
+        strummed = []
+        nudge = nil
+        rightStreak = 0; wrongStreak = 0; countedWrongNote = -1
+        needsAttack = oldSoundCouldPass(from: finished, to: current)
+        oldSoundShared = needsAttack
+        staleChecks = wasPlayed ? 0 : 2
+        quietest = .infinity; dullest = .infinity; faintest = .infinity; steadiest = .infinity
+        settling = 0
+    }
+
+    /// Could sound that is still ringing be mistaken for the next step?
+    private func oldSoundCouldPass(from last: Step?, to next: Step?) -> Bool {
+        guard let last, let next else { return false }
+        switch (last, next) {
+        case (.chord(let a), .chord(let b)):
+            return a == b   // a different chord can't pass; the matcher compares them
+        case (_, .note):
+            // An open string can ring on for several steps.
+            return recentlyPlayed.contains { !$0.isDisjoint(with: next.pitchClasses) }
+        default:
+            return !next.pitchClasses.isDisjoint(with: last.pitchClasses)
+        }
+    }
+
+    /// A wrong note or a wrong tap.
+    private func wrong() {
+        wrongCount += 1
+        stepMisses += 1
+        missCount += 1
+        // In a timed stage the score is about the beat; a wrong note simply
+        // leaves the step unplayed, and it is marked late when its beat passes.
+        if !isTimed {
+            misses += 1
+            combo = 0
+        }
+    }
+}
