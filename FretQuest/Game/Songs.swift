@@ -1,7 +1,8 @@
 import Foundation
 
-// Stages 101-200 of the electric course: famous tunes, played loud.
-// Every tune here is traditional or in the public domain.
+// The song library: famous tunes that are traditional or in the public domain.
+// The ukulele and bass courses use them, and the electric course's headline set
+// borrows a few shred showpieces.
 
 /// A famous tune: its notes, written as note names, and how many beats each lasts (nil: one each).
 struct Song {
@@ -24,88 +25,14 @@ func handPosition(_ notes: String, avoiding home: Int? = nil) -> Int? {
     }
 }
 
-/// The same tune moved by some semitones, or nil if it would leave the guitar's range.
+/// The same tune moved by some semitones, or nil if it would leave the instrument's range
+/// (on a guitar, low E to the 17th fret of the high E string).
 func transposed(_ notes: String, by shift: Int) -> String? {
     let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
     let moved = notes.split(separator: " ").map { midi($0) + shift }
-    guard moved.allSatisfy({ (40...81).contains($0) }) else { return nil }
+    let range = Tuning.open.min()!...(Tuning.open.max()! + 17)
+    guard moved.allSatisfy({ range.contains($0) }) else { return nil }
     return moved.map { "\(names[$0 % 12])\($0 / 12 - 1)" }.joined(separator: " ")
-}
-
-/// Two stages for a song: first where it sits most easily, then somewhere new on the neck.
-func stages(_ song: Song) -> [Level] {
-    let count = song.notes.split(separator: " ").count
-    precondition(song.beats.map { $0.count == count } ?? true, "\(song.name): \(count) notes but \(song.beats!.count) beats")
-    guard let home = handPosition(song.notes) else { fatalError("\(song.name) does not fit in one hand position") }
-    let first = tune(song.title, song.symbol, song.skill, song.name, song.about, song.notes,
-                     beats: song.beats, from: home, overdrive: true)
-
-    // The same pitches in another position if they fit; otherwise an octave up or down.
-    var notes = song.notes, how: String
-    if let other = handPosition(song.notes, avoiding: home) {
-        how = "the same notes from fret \(other) to fret \(other + 4). Each one is now on a different string or fret"
-    } else if let up = transposed(song.notes, by: 12), handPosition(up) != nil {
-        notes = up
-        how = "every note an octave higher. Same tune, new place on the neck"
-    } else if let down = transposed(song.notes, by: -12), handPosition(down) != nil {
-        notes = down
-        how = "every note an octave lower. Same tune, new place on the neck"
-    } else {
-        fatalError("\(song.name) has nowhere else to go")
-    }
-    let second = tune("\(song.title): New Position", song.symbol, "Moving a tune to a new place on the neck.",
-                      "\(song.name), moved", "\(song.name) again, with \(how), so your hand learns a new shape.",
-                      notes, beats: song.beats, from: handPosition(notes, avoiding: notes == song.notes ? home : nil)!,
-                      overdrive: true)
-    return [first, second]
-}
-
-/// A boss stage: several songs back to back.
-func medley(_ title: String, _ about: String, _ songs: [Song]) -> Level {
-    let notes = songs.map(\.notes).joined(separator: " ")
-    let beats = songs.flatMap { $0.beats ?? Array(repeating: 1, count: $0.notes.split(separator: " ").count) }
-    guard let start = handPosition(notes) else { fatalError("\(title) does not fit in one hand position") }
-    return tune("Boss Stage: \(title)", "crown.fill", "Playing several tunes back to back without stopping.",
-                title, about, notes, beats: beats, from: start, overdrive: true)
-}
-
-extension Level {
-    /// Ten sets of four or five songs, each played in two positions, then a medley of three of them.
-    static let electricSongs: [Level] = {
-        func set(_ songs: [Song], _ boss: Level) -> [Level] { songs.flatMap(stages) + [boss] }
-        var all: [Level] = []
-        all += set([.bugle, .westminster, .clementine, .bonnie, .camptown],
-                   medley("Campfire Medley", "Clementine, My Bonnie and Camptown Races, one after another with no break.",
-                         [.clementine, .bonnie, .camptown]))
-        all += set([.thisOldMan, .goodKing, .christmasTree, .weWish],
-                   medley("Holiday Medley", "Good King Wenceslas, O Christmas Tree and We Wish You a Merry Christmas, back to back.",
-                         [.goodKing, .christmasTree, .weWish]))
-        all += set([.godRest, .oCome, .firstNoel, .hark, .scarborough],
-                   medley("Carol Medley", "O Come, All Ye Faithful, The First Noel and Hark! The Herald Angels Sing, back to back.",
-                         [.oCome, .firstNoel, .hark]))
-        all += set([.surprise, .lullaby, .goingHome, .morningMood],
-                   medley("Symphony Medley", "Haydn, Dvořák and Grieg in one go: the Surprise Symphony, Going Home and Morning Mood.",
-                         [.surprise, .goingHome, .morningMood]))
-        all += set([.swanLake, .gymnopedie, .zarathustra, .rachmaninoff, .bridal],
-                   medley("Ballet and Opera", "Swan Lake, the Bridal Chorus and Gymnopédie No. 1, back to back.",
-                         [.swanLake, .bridal, .gymnopedie]))
-        all += set([.spring, .symphony40, .facile, .anthem],
-                   medley("Vivaldi and Mozart", "Spring, then the openings of Mozart's Symphony No. 40 and his Sonata in C.",
-                         [.spring, .symphony40, .facile]))
-        all += set([.canCan, .blueDanube, .marseillaise, .bolero, .entertainer],
-                   medley("Big Tunes", "The Can-Can, La Marseillaise and The Entertainer, back to back.",
-                         [.canCan, .marseillaise, .entertainer]))
-        all += set([.funeralMarch, .rondo, .mars, .valkyries],
-                   medley("Thunder", "Chopin's Funeral March, the Ride of the Valkyries and Mars, all on the low strings.",
-                         [.funeralMarch, .valkyries, .mars]))
-        all += set([.bumblebee, .caprice, .littleFugue, .invention4, .invention8],
-                   medley("Fast Fingers", "Paganini, then Bach twice: the Caprice, the Little Fugue and Invention No. 8.",
-                         [.caprice, .littleFugue, .invention8]))
-        all += set([.preludeC, .celloSuite, .granVals, .moonlight],
-                   medley("The Grand Finale", "The Cello Suite, the Gran Vals and the Moonlight Sonata's storm, without stopping.",
-                         [.celloSuite, .granVals, .moonlight]))
-        return all
-    }()
 }
 
 extension Song {

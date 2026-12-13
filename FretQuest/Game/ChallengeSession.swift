@@ -36,6 +36,15 @@ final class ChallengeSession {
     private(set) var startTime: Double?          // timed stages: when the first step is due
     /// Timed stages: how far from its beat each played step landed, in seconds (negative = early).
     @ObservationIgnored private(set) var offsets: [Double] = []
+
+    /// The notes the microphone should check closely for the step being played now.
+    var listeningFor: Set<Int> {
+        switch current {
+        case .note(let position): return [position.midi]
+        case .chord(let chord): return chord.positions.first.map { [$0.midi] } ?? []
+        case nil: return []
+        }
+    }
     var nudge: String?
 
     /// Makes a sound: (where on the fretboard, delay in seconds).
@@ -119,6 +128,9 @@ final class ChallengeSession {
     }
 
     var onBeatCount: Int { results.filter { $0 == .onBeat }.count }
+    /// True once at least one step was really played, on the beat or not. A stage
+    /// left to run out on its own does not count as practice.
+    var playedAny: Bool { hitCount > 0 || !offsets.isEmpty }
     var accuracy: Double { level.steps.isEmpty ? 0 : Double(onBeatCount) / Double(level.steps.count) }
 
     /// Easy stages are cleared by finishing them. Timed stages need enough steps on the beat.
@@ -137,7 +149,7 @@ final class ChallengeSession {
         play(position, 0)
         switch current {
         case .note(let target):
-            if position.midi == target.midi { played(at: now) } else { wrong() }
+            if position.midi == target.midi { played(at: now) } else { wrong(at: now) }
         case .chord(let chord):
             if chord.fingered.contains(position) { placed.insert(position) } else { wrong() }
         }
@@ -156,8 +168,8 @@ final class ChallengeSession {
         guard strummed.isSuperset(of: chord.soundingStrings) else { return }
         if let wanted = level.strokes?[index], wanted != (down ? .down : .up) {
             strummed = []
+            wrong(at: now)
             nudge = wanted == .down ? "That went up. This strum goes down." : "That went down. This strum goes up."
-            wrong()
         } else if !played(at: now) {
             strummed = []   // far too soon to count; strum again nearer the beat
         }
@@ -177,7 +189,7 @@ final class ChallengeSession {
         var targetHeard = false
         if case .note(let target) = current {
             mismatch = frame.mismatch(forMidi: target.midi)
-            targetHeard = frame.contains(note: target.midi)
+            targetHeard = frame.contains(note: target.midi, own: mismatch)
         }
 
         if staleChecks > 0 {
@@ -187,7 +199,7 @@ final class ChallengeSession {
             staleChecks -= 1
             var alreadySounding = targetHeard
             if case .chord(let chord) = current {
-                alreadySounding = ChordMatcher.matches(frame.chroma, target: chord, vocabulary: level.chords)
+                alreadySounding = ChordMatcher.matches(frame.chroma, target: chord, vocabulary: vocabulary(for: chord))
             }
             if alreadySounding {
                 staleChecks = 0
@@ -256,7 +268,7 @@ final class ChallengeSession {
             }
 
         case .chord(let chord):
-            if ChordMatcher.matches(frame.chroma, target: chord, vocabulary: level.chords) {
+            if ChordMatcher.matches(frame.chroma, target: chord, vocabulary: vocabulary(for: chord)) {
                 if rightStreak == 0 { firstHeard = frame.time }
                 rightStreak += 1
                 if rightStreak >= 3 { heardCurrentStep(at: firstHeard - Self.chordDelay) }
@@ -264,6 +276,13 @@ final class ChallengeSession {
                 rightStreak = 0
             }
         }
+    }
+
+    /// The chords a strum is compared against: the stage's own, plus common
+    /// look-alikes. Without them a one-chord stage compares G against nothing,
+    /// and a sloppy shape that is closer to Em would still pass.
+    private func vocabulary(for chord: Chord) -> [Chord] {
+        level.chords + Chord.lookAlikes(strings: chord.frets.count).filter { $0.pitchClasses != chord.pitchClasses }
     }
 
     /// Roughly how long after a pluck the detector first recognises a note:
@@ -353,16 +372,20 @@ final class ChallengeSession {
         }
     }
 
-    /// A wrong note or a wrong tap.
-    private func wrong() {
+    /// A wrong note or a wrong tap. `now` is given for taps and strums on the touch screen.
+    private func wrong(at now: Double? = nil) {
         wrongCount += 1
         stepMisses += 1
         missCount += 1
-        // In a timed stage the score is about the beat; a wrong note simply
-        // leaves the step unplayed, and it is marked late when its beat passes.
         if !isTimed {
             misses += 1
             combo = 0
+            return
         }
+        // In a timed stage the score is about the beat. Through the mic a wrong
+        // note simply leaves the step unplayed until its beat passes. On glass a
+        // wrong tap costs the step, or tapping every fret near the beat would win.
+        guard !usesMic, let now, let due = dueTime(index), now >= due - tolerance - secondsPerBeat else { return }
+        advance(.late, wasPlayed: false)
     }
 }

@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// The opening screen: what the app is, which guitar you play, and how you want to play.
+/// The opening screen: what the app is, which instrument you play, and how you want to play.
 struct OnboardingView: View {
     @Environment(GameState.self) private var game
     @Environment(AudioEngine.self) private var audio
     @State private var hasPickedGuitar = false
     /// After "I have a guitar": tune up before the first stage.
     @State private var isTuning = false
+    /// Shown when the microphone could not be used, so the choice doesn't just silently change.
+    @State private var micNote: String?
 
     /// Your own one-line reason for making this app. Shown under the intro when it is not empty.
     static let creatorNote = ""
@@ -37,12 +39,12 @@ struct OnboardingView: View {
                     Spacer(minLength: 0)
                     VStack(spacing: 6) {
                         Button {
-                            game.hasOnboarded = true
+                            startPlaying()
                         } label: {
                             Label("I'm in tune", systemImage: "checkmark")
                         }
                         .buttonStyle(ArcadeButtonStyle(color: game.theme.accent))
-                        Button("Skip for now") { game.hasOnboarded = true }
+                        Button("Skip for now") { startPlaying() }
                             .font(.game(.footnote, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.8))
                     }
@@ -65,7 +67,7 @@ struct OnboardingView: View {
                     Mascot(color: game.theme.accent, size: 100)
                     Text("FretQuest")
                         .font(.game(.largeTitle))
-                    Text("Learning guitar alone is hard: nobody tells you if you played it right. FretQuest teaches you a skill, hands you a riff, and listens while you play it.")
+                    Text("Learning an instrument alone is hard: nobody tells you if you played it right. FretQuest teaches you a skill, hands you a riff, and listens while you play it on guitar, ukulele or bass.")
                         .font(.game(.body, weight: .medium))
                         .multilineTextAlignment(.center)
                     if !Self.creatorNote.isEmpty {
@@ -82,25 +84,41 @@ struct OnboardingView: View {
 
             ScrollView {
                 VStack(spacing: 12) {
-                    if hasPickedGuitar {
+                    if let micNote {
+                        Label(micNote, systemImage: "mic.slash.fill")
+                            .font(.game(.subheadline, weight: .semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if audio.micStatus == .denied, let settings = URL(string: UIApplication.openSettingsURLString) {
+                            Link(destination: settings) {
+                                Label("Open Settings", systemImage: "gear").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(ArcadeButtonStyle(color: game.theme.accent))
+                        }
+                        Button {
+                            Task { await finish(with: .touch) }
+                        } label: {
+                            Label("Start on the touch fretboard", systemImage: "hand.tap.fill").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(ArcadeButtonStyle(color: .white.opacity(0.25), textColor: .white))
+                    } else if hasPickedGuitar {
                         Text("How do you want to play?")
                             .font(.game(.headline))
-                        choice(symbol: "mic.fill", title: "I have a guitar",
+                        choice(symbol: "mic.fill", title: "I have a \(game.track.noun)",
                                detail: "FretQuest uses the microphone to check your notes. The sound never leaves this device.",
                                color: game.theme.accent) {
                             Task { await finish(with: .mic) }
                         }
-                        choice(symbol: "hand.tap.fill", title: "No guitar yet",
+                        choice(symbol: "hand.tap.fill", title: "No \(game.track.noun) yet",
                                detail: "Play the built-in touch fretboard instead. You can switch any time.",
                                color: .white) {
                             Task { await finish(with: .touch) }
                         }
                     } else {
-                        Text("Which guitar are you learning?")
+                        Text("What are you learning?")
                             .font(.game(.headline))
                         ForEach(Track.allCases) { track in
                             choice(symbol: track.symbol, art: track, title: track.title,
-                                   detail: track.pitch + " 200 stages. You can switch any time.",
+                                   detail: track.pitch + " \(Level.all(for: track).count) stages. You can switch any time.",
                                    color: track == .electric ? game.theme.accent : .white) {
                                 game.track = track
                                 withAnimation { hasPickedGuitar = true }
@@ -145,6 +163,12 @@ struct OnboardingView: View {
         .buttonStyle(ArcadeButtonStyle(color: color))
     }
 
+    /// Onboarding ends inside stage 1, so the first thing you do is play a note and hear it counted.
+    private func startPlaying() {
+        game.openFirstStage = true
+        game.hasOnboarded = true
+    }
+
     private func finish(with mode: InputMode) async {
         if mode == .mic {
             // Ask now, right after explaining why. If the answer is no, touch still works.
@@ -156,9 +180,13 @@ struct OnboardingView: View {
                 return
             }
             game.inputMode = .touch
-        } else {
-            game.inputMode = .touch
+            micNote = audio.micStatus == .denied
+                ? "Microphone access is off, so FretQuest can't hear you yet. Turn it on in Settings, or start on the touch fretboard and switch any time."
+                : "No microphone was found. You can start on the touch fretboard and switch any time."
+            return
         }
+        game.inputMode = .touch
+        game.openFirstStage = true
         game.hasOnboarded = true
     }
 }

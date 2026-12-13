@@ -1,6 +1,6 @@
 import Foundation
 
-// Stages 101-200 of the acoustic course: twenty strumming patterns, five stages each.
+// The acoustic course's strumming: twenty patterns, woven into the intermediate and hard tiers, and a finale of whole songs.
 extension Level {
     /// One strumming pattern. See `rhythm` for how the pattern is written.
     private struct Groove {
@@ -89,27 +89,24 @@ extension Level {
         [.dm, .am, .c, .g, .dm, .am, .e, .am],
     ]
 
-    static let acousticStrumming: [Level] = grooves.enumerated().flatMap { i, groove in
-        // A two-bar pattern covers two bars per chord, so it gets half as many chords.
-        let fit = { (chords: [Chord]) in groove.pattern.count > 8 ? chords.enumerated().filter { $0.offset.isMultiple(of: 2) }.map(\.element) : chords }
-        let names = { (chords: [Chord]) in chords.map(\.name).joined(separator: ", ") }
-        let pair = pairs[i % pairs.count], four = fit(fours[i % fours.count])
-        let other = fit(fours[(i + 5) % fours.count]), song = fit(songs[i % songs.count])
-        let strum = { (title: String, skill: String, about: String, chords: [Chord]) in
-            rhythm(title, groove.symbol, skill, about, pattern: groove.pattern, chords)
-        }
-        return [
-            strum(groove.name, groove.skill, groove.about, fit(Array(repeating: pair[0], count: 4))),
-            strum("\(groove.name): \(pair[0].name) and \(pair[1].name)",
-                  "Keeping the pattern going through a chord change.",
-                  "\(pair[0].name), then \(pair[1].name). Keep your strumming hand swinging through the change: the rhythm never stops, even if the first strum of the new chord is a little rough.",
-                  fit([pair[0], pair[0], pair[1], pair[1]])),
-            strum("\(groove.name): \(names(four))", "A new chord every bar.",
-                  "\(names(four)). Look ahead to the next chord while you finish the bar you are in.", four),
-            strum("\(groove.name): \(names(other))", "The same pattern on a new set of chords.",
-                  "\(names(other)). New chords, same strumming hand.", other),
-            strum("\(groove.name): The Whole Song", "Holding the pattern steady for a whole song.",
-                  "Eight bars: \(names(song)). Play it through like a real song, steady to the end.", song),
-        ]
+    /// A two-bar pattern covers two bars per chord, so it gets half as many chords.
+    private static func fit(_ chords: [Chord], to groove: Groove) -> [Chord] {
+        groove.pattern.count > 8 ? chords.enumerated().filter { $0.offset.isMultiple(of: 2) }.map(\.element) : chords
+    }
+
+    /// One stage per strumming pattern. The first few change between two chords; after that, a new chord every bar.
+    static let acousticGrooves: [Level] = grooves.enumerated().map { i, groove in
+        let chords = fit(i < 3 ? [pairs[i][0], pairs[i][0], pairs[i][1], pairs[i][1]] : fours[i % fours.count], to: groove)
+        return rhythm(groove.name, groove.symbol, groove.skill,
+                      "\(groove.about) Chords: \(chords.map(\.name).joined(separator: ", ")).",
+                      pattern: groove.pattern, chords)
+    }
+
+    /// The finale: whole songs on the six hardest patterns, at full tempo.
+    static let acousticFinale: [Level] = grooves.enumerated().suffix(6).map { i, groove in
+        let chords = fit(songs[i % songs.count], to: groove)
+        return rhythm("\(groove.name): The Whole Song", groove.symbol, "Holding a pattern steady through a whole song.",
+                      "Eight bars: \(chords.map(\.name).joined(separator: ", ")). Play it through like a real song, steady to the end.",
+                      pattern: groove.pattern, chords)
     }
 }

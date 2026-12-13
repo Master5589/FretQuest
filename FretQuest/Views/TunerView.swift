@@ -6,6 +6,12 @@ import QuartzCore
 struct TunerView: View {
     let accent: Color
     @Environment(AudioEngine.self) private var audio
+    @Environment(GameState.self) private var game
+
+    /// The strings being tuned. The tuner is the one place other tunings live:
+    /// stages always use standard tuning, so their chord shapes stay true.
+    private var open: [Int] { game.tuning.strings(for: game.instrument) }
+    private var names: [String] { Tuning.names(for: open) }
     @State private var locked: Int?       // a string chosen by hand; nil means "whichever is nearest"
     @State private var heard: Float?      // the pitch being heard, as a fractional MIDI note
     @State private var heardAt = 0.0
@@ -19,13 +25,13 @@ struct TunerView: View {
     private var string: Int? {
         if let locked { return locked }
         guard let heard else { return nil }
-        return Tuning.open.indices.min { abs(Float(Tuning.open[$0]) - heard) < abs(Float(Tuning.open[$1]) - heard) }
+        return open.indices.min { abs(Float(open[$0]) - heard) < abs(Float(open[$1]) - heard) }
     }
 
     /// How far the string is from its note, in hundredths of a half step.
     private var cents: Float? {
         guard let heard, let string else { return nil }
-        return (heard - Float(Tuning.open[string])) * 100
+        return (heard - Float(open[string])) * 100
     }
 
     private var advice: (text: String, symbol: String, color: Color) {
@@ -50,12 +56,12 @@ struct TunerView: View {
                     .frame(height: 150)
 
                 HStack(alignment: .center, spacing: 12) {
-                    Text(string.map { Pitch.name(Tuning.open[$0]) } ?? "–")
+                    Text(string.map { Pitch.name(open[$0]) } ?? "–")
                         .font(.system(size: 58, weight: .heavy, design: .rounded))
                         .foregroundStyle(advice.color)
                         .frame(minWidth: 64)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(string.map { "String \(6 - $0) · \(Tuning.stringNames[$0])" } ?? "Listening")
+                        Text(string.map { "String \(open.count - $0) · \(names[$0])" } ?? "Listening")
                             .font(.game(.headline))
                         Text(cents.map(Self.amount) ?? " ")
                             .font(.game(.subheadline, weight: .semibold))
@@ -72,21 +78,22 @@ struct TunerView: View {
             .card(padding: 14)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Tuner")
-            .accessibilityValue((string.map { "\(Tuning.stringNames[$0]) string. " } ?? "") + (cents.map { Self.amount($0) + ". " } ?? "") + advice.text)
+            .accessibilityValue((string.map { "\(names[$0]) string. " } ?? "") + (cents.map { Self.amount($0) + ". " } ?? "") + advice.text)
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
-                    ForEach(0..<6, id: \.self) { i in
+                    ForEach(0..<open.count, id: \.self) { i in
                         Button {
                             locked = i
                             heard = nil
                             deafUntil = CACurrentMediaTime() + 2.5
-                            audio.synth.pluck(FretPos(string: i, fret: 0))
+                            // The open string itself: a capo does not change how a string is tuned.
+                            audio.synth.pluck(midi: open[i], string: i)
                         } label: {
                             VStack(spacing: 1) {
-                                Text(Pitch.name(Tuning.open[i]))
+                                Text(Pitch.name(open[i]))
                                     .font(.game(.title3))
-                                Text("\(6 - i)")
+                                Text("\(open.count - i)")
                                     .font(.game(.caption2, weight: .semibold))
                             }
                             .foregroundStyle(.black)
@@ -95,7 +102,7 @@ struct TunerView: View {
                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.black.opacity(0.5), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("String \(6 - i), \(Tuning.stringNames[i]). Plays the note and tunes this string.")
+                        .accessibilityLabel("String \(open.count - i), \(names[i]). Plays the note and tunes this string.")
                         .accessibilityAddTraits(string == i ? .isSelected : [])
                     }
                     Button {
@@ -111,8 +118,23 @@ struct TunerView: View {
                     .accessibilityLabel("Auto. Finds the string for you.")
                     .accessibilityAddTraits(locked == nil ? .isSelected : [])
                 }
+                if game.instrument.tunings.count > 1 {
+                    @Bindable var game = game
+                    Picker("Tuning", selection: $game.tuning) {
+                        ForEach(game.instrument.tunings) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(.white)
+                    .font(.game(.footnote, weight: .semibold))
+                    .onChange(of: game.tuning) { locked = nil }
+                    if game.tuning != .standard {
+                        Text("Stages are written for standard tuning. Tune back before you play them.")
+                            .font(.game(.caption, weight: .semibold))
+                            .foregroundStyle(.orange)
+                    }
+                }
                 Text(locked == nil ? "Auto finds the string you pluck. Tap a string to hear its note."
-                                   : "Tuning string \(6 - (locked ?? 0)) only. Tap Auto to go back.")
+                                   : "Tuning string \(open.count - (locked ?? 0)) only. Tap Auto to go back.")
                     .font(.game(.footnote, weight: .semibold))
             }
             .card(padding: 14)
@@ -134,12 +156,12 @@ struct TunerView: View {
     }
 
     /// A pitch worth showing: loud enough to be a plucked string, the same for
-    /// two slices in a row (background noise jumps about), and near a guitar string.
+    /// two slices in a row (background noise jumps about), and near one of the strings.
     private func steadyPitch(in frame: AnalysisFrame) -> Float? {
         let previous = lastPitch
         lastPitch = frame.level > 0.006 ? frame.midi : nil
         guard let midi = lastPitch, let previous, abs(previous - midi) < 0.5 else { return nil }
-        let nearest = locked.map { Float(Tuning.open[$0]) } ?? Tuning.open.map(Float.init).min { abs($0 - midi) < abs($1 - midi) }!
+        let nearest = locked.map { Float(open[$0]) } ?? open.map(Float.init).min { abs($0 - midi) < abs($1 - midi) }!
         return abs(midi - nearest) <= 4 ? midi : nil
     }
 

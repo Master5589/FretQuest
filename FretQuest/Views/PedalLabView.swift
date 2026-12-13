@@ -151,6 +151,7 @@ struct PedalLabView: View {
     @State private var index = 0
     @State private var selected = Effect.overdrive   // the pedal being explained
     @State private var showInfo = false
+    @State private var ampNote: String?
 
     private var board: Pedalboard { boards[index] }
 
@@ -200,15 +201,68 @@ struct PedalLabView: View {
             audio.synth.setTone(.clean)
             audio.synth.setPedals(board.settings)
         }
-        .onChange(of: boards) { audio.synth.setPedals(board.settings) }
+        .onChange(of: boards) {
+            audio.synth.setPedals(board.settings)
+            audio.setAmpPedals(board.settings)
+        }
         .onChange(of: index) {
             audio.synth.setPedals(board.settings)
+            audio.setAmpPedals(board.settings)
             selected = (board.pedals.first(where: \.isOn) ?? board.pedals[0]).effect
         }
         .onDisappear {
             audio.synth.silence()
             audio.synth.setPedals(nil)
+            audio.stopMic()
         }
+        // The headphones came out: the amp turned itself off before it could howl.
+        .onChange(of: audio.ampOn) { _, on in
+            if !on, !audio.headphonesConnected { ampNote = "Practice amp off: headphones unplugged." }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let ampNote {
+                Text(ampNote)
+                    .font(.game(.footnote, weight: .semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.7), in: Capsule())
+                    .padding(.bottom, 6)
+                    .onTapGesture { self.ampNote = nil }
+            }
+        }
+    }
+
+    /// Plays your own guitar through this board, into your headphones.
+    private var ampButton: some View {
+        Button {
+            if audio.ampOn {
+                audio.stopMic()
+                ampNote = nil
+            } else {
+                ampNote = nil
+                Task {
+                    switch await audio.startAmp(board.settings) {
+                    case .needsHeadphones?:
+                        ampNote = "Plug in headphones first. Through the speaker, the mic would hear itself and howl."
+                    case .noMicrophone?:
+                        ampNote = "The microphone isn't available. You can allow it in Settings."
+                    case nil:
+                        ampNote = "Practice amp on. Play your guitar: you'll hear it through these pedals."
+                    }
+                }
+            }
+        } label: {
+            Label(audio.ampOn ? "Amp on" : "Practice amp", systemImage: audio.ampOn ? "headphones.circle.fill" : "headphones")
+                .font(.game(.subheadline))
+                .foregroundStyle(audio.ampOn ? .black : .white)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(audio.ampOn ? game.theme.accent : .white.opacity(0.22), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.4), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Plays your real guitar through the pedals, live, into your headphones.")
     }
 
     private var topBar: some View {
@@ -234,6 +288,7 @@ struct PedalLabView: View {
                     }
                 }
             }
+            ampButton
             roundButton("questionmark", "About this board") { showInfo = true }
         }
     }
@@ -1250,7 +1305,7 @@ private struct MiniGuitar: View {
                 ForEach(chords, id: \.self) { option in
                     Button {
                         chord = option
-                        audio.strum(option)
+                        Tuning.using(.guitar) { audio.strum(option) }
                     } label: {
                         Text(option.name)
                             .font(.game(.subheadline))
@@ -1299,13 +1354,13 @@ private struct MiniGuitar: View {
                     }
                     .onEnded { value in
                         lastString = nil
-                        if abs(value.translation.height) < 8 { audio.strum(chord) }   // a tap strums the whole chord
+                        if abs(value.translation.height) < 8 { Tuning.using(.guitar) { audio.strum(chord) } }   // a tap strums the whole chord
                     })
             .accessibilityElement()
             .accessibilityLabel("Guitar strings")
             .accessibilityHint("Strums \(chord.name) through the pedals")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { audio.strum(chord) }
+            .accessibilityAction { Tuning.using(.guitar) { audio.strum(chord) } }
 
             Text("Swipe or tap the strings to strum \(chord.name).")
                 .font(.game(.caption2, weight: .semibold))
@@ -1404,11 +1459,12 @@ private struct MiniGuitar: View {
     /// Plucks one string of the chosen chord, or the open string if the chord leaves it out.
     private func pluck(_ string: Int) {
         let fret = chord.frets[string] >= 0 ? chord.frets[string] : 0
-        audio.synth.pluck(FretPos(string: string, fret: fret))
+        // The pedal lab is always an electric guitar, whatever course you are on.
+        Tuning.using(.guitar) { audio.synth.pluck(FretPos(string: string, fret: fret)) }
     }
 
     /// An E minor pentatonic phrase, so you can keep both hands free for the knobs.
     private func playRiff() {
-        audio.play(spots("E2 G2 A2 B2 D3 E3 G3 E3 D3 B2 A2 G2 E2"), gap: 0.28)
+        Tuning.using(.guitar) { audio.play(spots("E2 G2 A2 B2 D3 E3 G3 E3 D3 B2 A2 G2 E2"), gap: 0.28) }
     }
 }

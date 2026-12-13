@@ -11,9 +11,9 @@ struct LevelFlowView: View {
     @State private var coinsEarned = 0
     @State private var xpEarned = 0
     @State private var becameMaster = false
-    @State private var newStreak: Int?
+    @State private var newStreak: GameState.StreakUpdate?
 
-    enum Phase { case lesson, challenge, results }
+    enum Phase { case lesson, challenge, results, trainer }
 
     var body: some View {
         ZStack {
@@ -25,11 +25,16 @@ struct LevelFlowView: View {
                 ChallengeView(level: level, onFinish: { session in
                     // A timed stage only counts once enough of it lands on the beat.
                     let xpBefore = game.xp, wasMaster = game.isMaster
-                    coinsEarned = session.passed ? game.record(level: level, stars: session.stars) : 0
+                    coinsEarned = session.passed
+                        ? game.record(level: level, stars: session.stars, mode: session.usesMic ? .mic : .touch) : 0
+                    // A screen tap and a plucked string reach the app with different delays,
+                    // so the timing report only uses real-instrument runs.
+                    if session.usesMic { game.recordTiming(session.offsets) }
                     xpEarned = game.xp - xpBefore
                     becameMaster = !wasMaster && game.isMaster
-                    // Any finished stage counts as practice, passed or not.
-                    newStreak = game.markPracticed()
+                    // A stage counts as practice once you play something, passed or not.
+                    // A timed stage left to run out by itself does not.
+                    newStreak = session.playedAny ? game.markPracticed() : nil
                     PracticeReminder.schedule(for: game)
                     finished = session
                     go(.results)
@@ -41,7 +46,7 @@ struct LevelFlowView: View {
                     ResultsView(
                         level: level, session: finished, coinsEarned: coinsEarned,
                         xpEarned: xpEarned, becameMaster: becameMaster, newStreak: newStreak,
-                        next: level.next,
+                        next: level.isCustom ? nil : level.next,
                         onNext: { next in
                             withAnimation(.easeInOut(duration: 0.25)) {
                                 level = next
@@ -54,9 +59,13 @@ struct LevelFlowView: View {
                                 phase = .challenge
                             }
                         },
+                        onTrain: { go(.trainer) },
                         onClose: close)
                     .transition(.opacity)
                 }
+            case .trainer:
+                SpeedTrainerView(level: level, onClose: { go(.results) })
+                    .transition(.opacity)
             }
         }
         .foregroundStyle(.white)
@@ -171,7 +180,8 @@ struct LessonView: View {
     }
 
     private var stageName: some View {
-        Text("\(level.track.title) · \(level.tier.title(for: level.track)) · Stage \(level.number)")
+        Text(level.isCustom ? "\(level.track.title) · Your own stage"
+                            : "\(level.track.title) · \(level.tier.title(for: level.track)) · Stage \(level.number)")
             .font(.game(.subheadline))
     }
 

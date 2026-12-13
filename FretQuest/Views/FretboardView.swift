@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// A slice of the guitar neck. Low E is at the bottom, like guitar tab.
+/// A slice of the neck. The lowest string is at the bottom, like tab.
 /// Every fret position is a button, so it works with touch and with VoiceOver.
+/// Left-handed players see it mirrored, with the nut on the right.
 struct FretboardView: View {
     static let rowHeight: CGFloat = 44
     /// On an iPad there is room for bigger rows.
@@ -13,7 +14,7 @@ struct FretboardView: View {
 
     /// The row height when the fretboard fills a given height: as big as fits, within reason.
     static func fillingRow(_ height: CGFloat) -> CGFloat {
-        min(maxRow, max(28, (height - labelHeight) / 6))
+        min(maxRow, max(28, (height - labelHeight) / CGFloat(Tuning.count)))
     }
 
     struct Dot {
@@ -50,18 +51,24 @@ struct FretboardView: View {
             let row = fills ? Self.fillingRow(geometry.size.height) : standardRow
             let openWidth = showsOpen ? Self.openWidth : 0
             let fretWidth = (geometry.size.width - openWidth) / CGFloat(fretCount)
-            let x: (Int) -> CGFloat = { fret in
+            let strings = Tuning.count
+            let width = geometry.size.width
+            let unmirrored: (Int) -> CGFloat = { fret in
                 if showsOpen {
                     return fret == 0 ? openWidth / 2 : openWidth + (CGFloat(fret) - 0.5) * fretWidth
                 }
                 return (CGFloat(fret - startFret) + 0.5) * fretWidth
             }
-            let y: (Int) -> CGFloat = { string in (CGFloat(5 - string) + 0.5) * row }
+            let mirror = game.leftHanded
+            let x: (Int) -> CGFloat = { mirror ? width - unmirrored($0) : unmirrored($0) }
+            let y: (Int) -> CGFloat = { string in (CGFloat(strings - 1 - string) + 0.5) * row }
 
             ZStack(alignment: .topLeading) {
-                neck(row: row, openWidth: openWidth, fretWidth: fretWidth, x: x, y: y)
+                // Drawn right-handed, then flipped for left-handed players.
+                neck(row: row, openWidth: openWidth, fretWidth: fretWidth, x: unmirrored, y: y)
+                    .scaleEffect(x: mirror ? -1 : 1)
 
-                ForEach(0..<6, id: \.self) { string in
+                ForEach(0..<strings, id: \.self) { string in
                     ForEach(frets, id: \.self) { fret in
                         cell(FretPos(string: string, fret: fret), width: fret == 0 ? openWidth : fretWidth, row: row)
                             .position(x: x(fret), y: y(string))
@@ -72,25 +79,26 @@ struct FretboardView: View {
                     Text("\(fret)")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.7))
-                        .position(x: x(fret), y: row * 6 + Self.labelHeight / 2)
+                        .position(x: x(fret), y: row * CGFloat(strings) + Self.labelHeight / 2)
                         .accessibilityHidden(true)
                 }
             }
         }
-        .frame(height: fills ? nil : standardRow * 6 + Self.labelHeight)
-        .frame(minHeight: fills ? 28 * 6 + Self.labelHeight : nil, maxHeight: fills ? Self.maxRow * 6 + Self.labelHeight : nil)
+        .frame(height: fills ? nil : standardRow * CGFloat(Tuning.count) + Self.labelHeight)
+        .frame(minHeight: fills ? 28 * CGFloat(Tuning.count) + Self.labelHeight : nil,
+               maxHeight: fills ? Self.maxRow * CGFloat(Tuning.count) + Self.labelHeight : nil)
     }
 
     private func neck(row: CGFloat, openWidth: CGFloat, fretWidth: CGFloat,
                       x: @escaping (Int) -> CGFloat, y: @escaping (Int) -> CGFloat) -> some View {
         let skin = game.skin
         return Canvas { context, size in
-            let board = CGRect(x: openWidth, y: 0, width: size.width - openWidth, height: row * 6)
+            let board = CGRect(x: openWidth, y: 0, width: size.width - openWidth, height: row * CGFloat(Tuning.count))
             NeckPainter(skin: skin).paint(
                 in: &context, board: board,
                 fretXs: ((showsOpen ? 1 : 0)...fretCount).map { openWidth + CGFloat($0) * fretWidth },
                 inlayXs: frets.filter { [3, 5, 7, 9, 12, 15, 17].contains($0) }.map(x),
-                stringYs: (0..<6).reversed().map(y),
+                stringYs: (0..<Tuning.count).reversed().map(y),
                 nutX: showsOpen ? openWidth : nil)
         }
         .accessibilityHidden(true)
@@ -211,7 +219,7 @@ struct StrumStrip: View {
                 strip(row: FretboardView.fillingRow(geometry.size.height))
             }
             .frame(width: 58)
-            .frame(maxHeight: FretboardView.maxRow * 6 + FretboardView.labelHeight)
+            .frame(maxHeight: FretboardView.maxRow * CGFloat(Tuning.count) + FretboardView.labelHeight)
         } else {
             strip(row: sizeClass == .regular ? FretboardView.wideRowHeight : FretboardView.rowHeight)
         }
@@ -234,12 +242,13 @@ struct StrumStrip: View {
             }
             .foregroundStyle(ready ? .black : .white.opacity(0.6))
         }
-        .frame(width: 58, height: row * 6)
+        .frame(width: 58, height: row * CGFloat(Tuning.count))
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    let string = min(5, max(0, 5 - Int(value.location.y / row)))
+                    let top = Tuning.count - 1
+                    let string = min(top, max(0, top - Int(value.location.y / row)))
                     guard string != lastString else { return }
                     // Pluck every string the finger crossed since the last update.
                     let from = lastString ?? string

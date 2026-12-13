@@ -10,19 +10,29 @@ struct ResultsView: View {
     /// True only on the clear that finished off every stage of the course.
     let becameMaster: Bool
     /// The streak this stage just reached, on the first stage of the day.
-    let newStreak: Int?
+    let newStreak: GameState.StreakUpdate?
     let next: Level?
     let onNext: (Level) -> Void
     let onReplay: () -> Void
+    /// Opens the speed trainer on this stage.
+    let onTrain: () -> Void
     let onClose: () -> Void
 
     @Environment(GameState.self) private var game
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var starsShown = 0
+    @State private var shareImage: Image?
+
+    /// How early or late this run's notes landed, on average, in milliseconds.
+    /// Only for real-instrument runs: a tap on glass has its own delay.
+    private var lean: Int? {
+        guard session.isTimed, session.usesMic, !session.offsets.isEmpty else { return nil }
+        return Int((session.offsets.reduce(0, +) / Double(session.offsets.count) * 1000).rounded())
+    }
 
     private var headline: String {
         guard session.passed else { return "Not on the beat yet" }
-        if becameMaster { return "\(level.track.title) Guitar Master!" }
+        if becameMaster { return "\(level.track.masterTitle)!" }
         if session.misses == 0 { return session.isTimed ? "Perfect timing!" : "Flawless!" }
         return ["Stage cleared!", "Stage cleared!", "Nice playing!", "Awesome!"][session.stars]
     }
@@ -65,6 +75,8 @@ struct ResultsView: View {
             if session.passed, !reduceMotion { Confetti() }
         }
         .onAppear {
+            shareImage = ShareCard.render(level: level, stars: session.stars, streak: game.currentStreak,
+                                          lean: lean, onGuitar: session.usesMic, theme: game.theme)
             for i in 1...3 {
                 withAnimation(.spring(duration: 0.4, bounce: 0.5).delay(Double(i) * 0.25)) { starsShown = i }
             }
@@ -114,24 +126,33 @@ struct ResultsView: View {
                     stat("\(Int((session.accuracy * 100).rounded()))%", "on the beat")
                     stat("×\(session.bestCombo)", "best combo")
                     stat("\(level.bpm ?? 0)", "BPM")
+                    stat("+\(xpEarned)", "XP")
                 } else {
                     stat("+\(xpEarned)", "XP")
                     stat("×\(session.bestCombo)", "best combo")
                     stat("\(session.misses)", session.misses == 1 ? "miss" : "misses")
                 }
             }
-            if let newStreak {
-                Label(newStreak == 1 ? "Day 1 of your streak. Come back tomorrow for day 2."
-                                     : "\(newStreak)-day streak! Come back tomorrow for day \(newStreak + 1).",
-                      systemImage: "flame.fill")
+            if let lean {
+                Label("\(TimingDay.describe(lean: lean)) on average.", systemImage: "metronome.fill")
                     .font(.game(.footnote, weight: .semibold))
-                    .foregroundStyle(.orange)
                     .frame(maxWidth: .infinity)
             }
-            if coinsEarned > 0 {
+            if session.passed, !level.isCustom {
+                Label(session.usesMic ? "Played on a real \(level.track.noun): this stage earns its mic badge."
+                      : game.clearedForReal(level) ? "You've already cleared this one on a real \(level.track.noun)."
+                      : "Played on the touch fretboard. Clear it on a real \(level.track.noun) for the mic badge.",
+                      systemImage: session.usesMic || game.clearedForReal(level) ? "mic.fill" : "hand.tap.fill")
+                    .font(.game(.footnote, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            if let newStreak { streakNote(newStreak) }
+            if level.isCustom {
+                EmptyView()
+            } else if coinsEarned > 0 {
                 HStack(spacing: 8) {
                     CoinLabel(amount: coinsEarned, prefix: "+")
-                    Text("coins for new backgrounds. You have \(game.coins).")
+                    Text("coins for backgrounds and skins. You have \(game.coins).")
                         .font(.game(.footnote, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity)
@@ -150,7 +171,7 @@ struct ResultsView: View {
     private var actions: some View {
         VStack(spacing: 18) {
             if session.passed, becameMaster {
-                Text("You cleared all two hundred stages. From here the real work is the part no app can hear: tone, feel, and music of your own.")
+                Text("You cleared all \(game.levels.count) stages on a real \(level.track.noun). From here the real work is the part no app can hear: tone, feel, and music of your own.")
                     .font(.game(.body, weight: .medium))
                     .multilineTextAlignment(.center)
             } else if session.passed, let next {
@@ -163,6 +184,21 @@ struct ResultsView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ArcadeButtonStyle(color: game.theme.accent))
+            } else if !session.passed, session.isTimed {
+                // Missed the beat: the best next step is the same part, slower, speeding up as it gets clean.
+                Button {
+                    onTrain()
+                } label: {
+                    VStack(spacing: 2) {
+                        Label("Slow it down", systemImage: "tortoise.fill")
+                        Text("Loop the hard part slower, then speed it up 5 BPM at a time")
+                            .font(.game(.caption, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(ArcadeButtonStyle(color: game.theme.accent))
             }
 
             HStack(spacing: 12) {
@@ -172,9 +208,7 @@ struct ResultsView: View {
                     Label(session.passed ? "Replay" : "Try again", systemImage: "arrow.counterclockwise")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(ArcadeButtonStyle(
-                    color: session.passed ? .white.opacity(0.25) : game.theme.accent,
-                    textColor: session.passed ? .white : .black))
+                .buttonStyle(ArcadeButtonStyle(color: .white.opacity(0.25), textColor: .white))
                 Button {
                     onClose()
                 } label: {
@@ -183,7 +217,66 @@ struct ResultsView: View {
                 }
                 .buttonStyle(ArcadeButtonStyle(color: .white.opacity(0.25), textColor: .white))
             }
+
+            HStack(spacing: 12) {
+                if session.isTimed, session.passed {
+                    Button {
+                        onTrain()
+                    } label: {
+                        Label("Speed trainer", systemImage: "gauge.with.dots.needle.33percent")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(ArcadeButtonStyle(color: .white.opacity(0.25), textColor: .white))
+                }
+                if session.passed, let shareImage {
+                    ShareLink(item: shareImage,
+                              preview: SharePreview("\(level.title) on FretQuest", image: shareImage)) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(ArcadeButtonStyle(color: .white.opacity(0.25), textColor: .white))
+                }
+            }
         }
+    }
+
+    /// Today's streak news: a milestone gets its own celebration, and freezes are explained when they matter.
+    @ViewBuilder
+    private func streakNote(_ update: GameState.StreakUpdate) -> some View {
+        let days = update.streak
+        VStack(spacing: 4) {
+            if update.isMilestone {
+                Label("\(days)-day streak!", systemImage: "flame.fill")
+                    .font(.game(.title3))
+                    .symbolEffect(.bounce, value: days)
+                Text(days == 3 ? "Three days in a row. A habit is starting."
+                     : days == 7 ? "A whole week. Players who reach a week are far more likely to keep going."
+                     : "\(days) days in a row. That is real practice.")
+                    .font(.game(.footnote, weight: .semibold))
+                    .multilineTextAlignment(.center)
+            } else {
+                Label(days == 1 ? "Day 1 of your streak. Come back tomorrow for day 2."
+                                : "\(days)-day streak! Come back tomorrow for day \(days + 1).",
+                      systemImage: "flame.fill")
+                    .font(.game(.footnote, weight: .semibold))
+            }
+            if update.freezesUsed > 0 {
+                Label("A streak freeze covered the \(update.freezesUsed == 1 ? "day" : "\(update.freezesUsed) days") you missed.",
+                      systemImage: "snowflake")
+                    .font(.game(.footnote, weight: .semibold))
+            }
+            if update.earnedFreeze {
+                Label("You earned a streak freeze: miss a day and your streak survives. You have \(game.streakFreezes).",
+                      systemImage: "snowflake")
+                    .font(.game(.footnote, weight: .semibold))
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .foregroundStyle(.orange)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     /// How many steps must land on the beat to pass.

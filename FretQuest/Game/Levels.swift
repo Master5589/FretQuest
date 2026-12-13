@@ -1,17 +1,51 @@
 import Foundation
 
-/// Which guitar you are learning. Each has its own 200 stages.
-enum Track: String, CaseIterable, Identifiable {
-    case electric, acoustic
+/// Which instrument you are learning. Each has its own course of stages.
+enum Track: String, CaseIterable, Identifiable, Codable {
+    case electric, acoustic, ukulele, bass
 
     var id: String { rawValue }
-    var title: String { self == .electric ? "Electric" : "Acoustic" }
-    var symbol: String { self == .electric ? "bolt.fill" : "guitars.fill" }
-    var pitch: String {
-        self == .electric
-            ? "Riffs, power chords, overdrive, solos and famous tunes."
-            : "Open chords, fingerpicking, strumming patterns and songs to sing along to."
+    var title: String {
+        switch self {
+        case .electric: return "Electric"
+        case .acoustic: return "Acoustic"
+        case .ukulele: return "Ukulele"
+        case .bass: return "Bass"
+        }
     }
+    var symbol: String {
+        switch self {
+        case .electric: return "bolt.fill"
+        case .acoustic: return "guitars.fill"
+        case .ukulele: return "sun.max.fill"
+        case .bass: return "speaker.wave.3.fill"
+        }
+    }
+    var pitch: String {
+        switch self {
+        case .electric: return "Rock riffs, power chords, overdrive, solos and shred showpieces."
+        case .acoustic: return "Open chords, fingerpicking, strumming patterns and songs to sing along to."
+        case .ukulele: return "Four nylon strings, happy chords, island strums and songs everyone knows."
+        case .bass: return "Root notes, walking lines, grooves and locking in with the drums."
+        }
+    }
+    var instrument: Instrument {
+        switch self {
+        case .electric, .acoustic: return .guitar
+        case .ukulele: return .ukulele
+        case .bass: return .bass
+        }
+    }
+    /// The title for clearing every stage with a real instrument.
+    var masterTitle: String {
+        switch self {
+        case .electric, .acoustic: return "\(title) Guitar Master"
+        case .ukulele, .bass: return "\(title) Master"
+        }
+    }
+    /// "guitar", "ukulele" or "bass", for sentences.
+    var noun: String { instrument.name }
+    var index: Int { Self.allCases.firstIndex(of: self)! }
 }
 
 enum Tier: Int, CaseIterable, Identifiable {
@@ -20,7 +54,7 @@ enum Tier: Int, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
     func title(for track: Track) -> String {
-        ["Easy", "Intermediate", "Hard", track == .electric ? "Famous Tunes" : "Strumming"][rawValue]
+        ["Easy", "Intermediate", "Hard", "Encore"][rawValue]
     }
 
     /// Easy stages are played at your own pace. From intermediate on, every
@@ -28,17 +62,21 @@ enum Tier: Int, CaseIterable, Identifiable {
     var isTimed: Bool { self != .easy }
 
     func venue(for track: Track) -> String {
-        track == .electric
-            ? ["The Garage", "The Club", "The Arena", "The Stadium"][rawValue]
-            : ["The Campfire", "The Coffeehouse", "The Concert Hall", "The Front Porch"][rawValue]
+        [["The Garage", "The Club", "The Arena", "The Stadium"],
+         ["The Campfire", "The Coffeehouse", "The Concert Hall", "The Front Porch"],
+         ["The Beach", "The Luau", "The Bandstand", "The Ukulele Club"],
+         ["The Rehearsal Room", "The Jazz Bar", "The Festival", "The Groove Room"]][track.index][rawValue]
     }
 
     func blurb(for track: Track) -> String {
-        track == .electric
-            ? ["Strings, riffs and power chords", "Pentatonic licks, blues and lead lines", "Speed, exotic scales and the big stage",
-               "Famous classical, folk and ragtime tunes, turned up loud"][rawValue]
-            : ["Strings, first songs and open chords", "Fuller chords, fingerpicking and folk tunes", "Barre chords, classical pieces and arranging",
-               "Strumming patterns, from steady downstrokes to off-beat grooves"][rawValue]
+        [["Strings, first riffs and power chords", "Pentatonic licks, blues, lead lines and rock riffs", "Speed, exotic scales and heavier riffs",
+          "The headline set: the fastest riffs and shred pieces"],
+         ["Strings, first songs and open chords", "Fuller chords, fingerpicking, folk tunes and strumming", "Barre chords, classical pieces and harder strums",
+          "The finale: whole songs at full tempo"],
+         ["Four strings, first chords and first songs", "More chords, melodies and the island strum", "Moving up the neck, minor keys and swing strums",
+          "The finale: whole songs and medleys"],
+         ["Root notes, the open strings and steady eighths", "Root-fifth lines, walking bass, the blues and first grooves", "Scales up the neck, modes and funk and Latin grooves",
+          "The finale: the hardest grooves and bass medleys"]][track.index][rawValue]
     }
 }
 
@@ -84,14 +122,14 @@ struct LessonCard {
 }
 
 struct Level: Identifiable {
-    var id = 0                // 101-200 and 301-400 electric, 201-300 and 401-500 acoustic; set when the course is assembled
+    var id = 0                // the course's number times 1000, plus the stage number; set when the course is assembled
     var tier = Tier.easy      // set when the course is assembled
     let title: String
     let symbol: String        // SF Symbol name
     let skill: String         // shown on the results screen as "You learned"
     let cards: [LessonCard]
     let challenge: String     // name of the riff, tune or progression
-    let steps: [Step]
+    var steps: [Step]
     var startFret = 0         // 0 shows the open strings and the nut
     var fretCount = 5
     var overdrive = false
@@ -100,13 +138,33 @@ struct Level: Identifiable {
     var passMark = 0.6        // share of steps that must land on the beat to clear a timed stage
     var strokes: [Stroke]?    // strumming stages: which way each step is strummed
     var lead = 0.0            // beats of silence before the first step, for patterns that start off the beat
+    /// Strumming stages only: the fastest tempo the microphone can check every strum at.
+    /// The touch strum bar has no such limit, so on glass the stage plays at its full `bpm`.
+    var micTempoLimit: Int?
 
     /// Beats of count-in before the first step is due.
     static let countIn = 4.0
 
-    var track: Track { id <= 200 || (301...400).contains(id) ? .electric : .acoustic }
-    var number: Int { id - (track == .electric ? 100 : 200) - (id > 300 ? 100 : 0) }
-    var tone: StringSynth.Tone { track == .acoustic ? .acoustic : overdrive ? .overdrive : .clean }
+    /// Set only on stages players make themselves, which have no place in a course.
+    var customTrack: Track?
+
+    /// Course stages are numbered 1001 and up for electric, 2001 for acoustic, 3001 for ukulele and 4001 for bass.
+    static func id(_ track: Track, _ number: Int) -> Int { (track.index + 1) * 1000 + number }
+
+    var track: Track {
+        if let customTrack { return customTrack }
+        return Track.allCases[min(max(id / 1000 - 1, 0), Track.allCases.count - 1)]
+    }
+    var number: Int { id % 1000 }
+    var isCustom: Bool { customTrack != nil }
+    var tone: StringSynth.Tone { track == .electric ? (overdrive ? .overdrive : .clean) : Self.tone(for: track) }
+    static func tone(for track: Track) -> StringSynth.Tone {
+        switch track {
+        case .acoustic, .ukulele: return .acoustic
+        case .bass: return .bass
+        case .electric: return .clean
+        }
+    }
 
     var chords: [Chord] {
         steps.compactMap { if case .chord(let chord) = $0 { return chord } else { return nil } }
@@ -145,31 +203,71 @@ struct Level: Identifiable {
         return copy
     }
 
-    static func all(for track: Track) -> [Level] { track == .electric ? electric : acoustic }
+    static func all(for track: Track) -> [Level] {
+        // Built once, in standard tuning, whatever tuning you have set.
+        Tuning.using(track.instrument) {
+            switch track {
+            case .electric: return electric
+            case .acoustic: return acoustic
+            case .ukulele: return ukulele
+            case .bass: return bass
+            }
+        }
+    }
     var next: Level? {
         let all = Level.all(for: track)
         return all.firstIndex { $0.id == id }.flatMap { $0 + 1 < all.count ? all[$0 + 1] : nil }
     }
 
+    /// `extra` spread evenly through `base`, so new kinds of stage arrive gradually instead of in a block.
+    static func woven(_ base: [Level], _ extra: [Level]) -> [Level] {
+        guard !extra.isEmpty else { return base }
+        var result: [Level] = []
+        let every = Double(base.count) / Double(extra.count)
+        var next = 0
+        for (i, level) in base.enumerated() {
+            result.append(level)
+            while next < extra.count, Double(i + 1) >= every * Double(next + 1) {
+                result.append(extra[next])
+                next += 1
+            }
+        }
+        return result + extra[next...]
+    }
+
+    /// The stage before this one in its course, or nil for the first stage (and stages you made).
+    var previous: Level? {
+        guard !isCustom else { return nil }
+        let all = Level.all(for: track)
+        return all.firstIndex { $0.id == id }.flatMap { $0 > 0 ? all[$0 - 1] : nil }
+    }
+
     /// Numbers the stages, sets their tier, and gives every timed stage a tempo
-    /// that climbs gently through each tier.
-    static func course(startingAt base: Int, easy: [Level], intermediate: [Level], hard: [Level], encore: [Level]) -> [Level] {
+    /// that climbs gently through each tier. The encore is the finale: it starts
+    /// where the hard tier ends and keeps climbing.
+    static func course(_ track: Track, easy: [Level], intermediate: [Level], hard: [Level],
+                       encore: [Level], tempos: [ClosedRange<Double>] = [54...76, 72...104, 96...120]) -> [Level] {
         var all: [Level] = []
         let tiers: [(Tier, [Level], ClosedRange<Double>)] = [
-            (.easy, easy, 0...0), (.intermediate, intermediate, 54...76), (.hard, hard, 72...104), (.encore, encore, 50...96),
+            (.easy, easy, 0...0), (.intermediate, intermediate, tempos[0]), (.hard, hard, tempos[1]), (.encore, encore, tempos[2]),
         ]
         for (tier, levels, tempos) in tiers {
             for (position, original) in levels.enumerated() {
                 var level = original
-                // Encore stages were added later: their ids sit above both first courses so saved stars keep their stage.
-                level.id = tier == .encore ? base + 200 + position + 1 : base + all.count + 1
+                level.id = Level.id(track, all.count + 1)
                 level.tier = tier
                 if tier.isTimed {
                     let progress = Double(position) / Double(max(levels.count - 1, 1))
                     var tempo = level.bpm ?? Int(tempos.lowerBound + progress * (tempos.upperBound - tempos.lowerBound))
-                    // Steps closer together than half a second cannot be checked reliably.
+                    // Through the mic, steps closer together than half a second cannot be checked reliably.
                     let shortest = level.steps.indices.map { level.length(ofStep: $0) }.min() ?? 1
-                    tempo = min(tempo, Int(120 * shortest))
+                    let limit = Int(120 * shortest)
+                    if level.strokes != nil {
+                        // Strums keep the tier's climbing tempo; only mic runs are held to the limit.
+                        level.micTempoLimit = tempo > limit ? limit : nil
+                    } else {
+                        tempo = min(tempo, limit)
+                    }
                     level.bpm = tempo
                 } else {
                     level.bpm = nil
@@ -203,7 +301,8 @@ func spot(_ midi: Int, from start: Int = 0, frets: Int = 5) -> FretPos {
 
 func spotIfAny(_ midi: Int, from start: Int, frets: Int) -> FretPos? {
     let allowed = start == 0 ? 0...frets : start...(start + frets - 1)
-    for string in (0..<6).reversed() where allowed.contains(midi - Tuning.open[string]) {
+    // Re-entrant tunings (a ukulele's high G) are not in pitch order, so go from the highest-sounding string down.
+    for string in Tuning.open.indices.sorted(by: { Tuning.open[$0] > Tuning.open[$1] }) where allowed.contains(midi - Tuning.open[string]) {
         return FretPos(string: string, fret: midi - Tuning.open[string])
     }
     return nil
@@ -313,7 +412,7 @@ func changes(_ title: String, _ symbol: String, _ skill: String, _ about: String
 func box(_ title: String, _ symbol: String, _ skill: String, _ about: String,
          notes names: String, from start: Int, frets: Int, overdrive: Bool = true) -> Level {
     let wanted = Set(names.split(separator: " ").map { Pitch.pitchClass(midi(Substring(String($0) + "4"))) })
-    let lowest = Tuning.open[0] + start, highest = Tuning.open[5] + start + frets - 1
+    let lowest = Tuning.open.min()! + start, highest = Tuning.open.max()! + start + frets - 1
     let inside = (lowest...highest).filter { wanted.contains(Pitch.pitchClass($0)) }
         .compactMap { spotIfAny($0, from: start, frets: frets) }
     return Level(title: title, symbol: symbol, skill: skill,

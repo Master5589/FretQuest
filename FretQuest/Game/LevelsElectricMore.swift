@@ -1,14 +1,14 @@
 import Foundation
 
-// Stages 11-25, 36-65 and 76-100 of the electric course.
+// More of the electric course's easy, intermediate and hard stages.
 // Every tune used here is traditional or in the public domain.
 extension Level {
     static let electric = course(
-        startingAt: 100,
-        easy: electricEasy + electricEasyMore,
-        intermediate: electricIntermediate + electricIntermediateMore,
-        hard: electricHard + electricHardMore,
-        encore: electricSongs)
+        .electric,
+        easy: woven(electricEasy + electricEasyMore, electricRiffsEasy),
+        intermediate: woven(electricIntermediate + electricIntermediateMore, electricRiffsIntermediate),
+        hard: woven(electricHard + electricHardMore, electricRiffsHard),
+        encore: electricHeadline)
 
     // MARK: Easy · The Garage (continued)
     static let electricEasyMore: [Level] = [

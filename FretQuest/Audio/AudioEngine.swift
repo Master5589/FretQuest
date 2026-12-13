@@ -6,6 +6,11 @@ enum MicStatus {
     case off, listening, denied, unavailable
 }
 
+/// Why the practice amp could not start.
+enum AmpProblem {
+    case needsHeadphones, noMicrophone
+}
+
 /// Owns all sound: the synth guitar going out, and the microphone coming in.
 /// Everything runs on the device. Nothing is recorded to disk or sent anywhere.
 @Observable
@@ -26,6 +31,15 @@ final class AudioEngine {
     /// True from `startMic` until `stopMic`, even while an interruption has the mic stopped.
     @ObservationIgnored private var wantsMic = false
 
+    /// Notes the analysis should check closely, set from the main thread, read on the audio thread.
+    @ObservationIgnored private let watchLock = NSLock()
+    @ObservationIgnored private var watched: Set<Int> = []
+
+    /// The practice amp: your own instrument, through the pedals, into your headphones.
+    private(set) var ampOn = false
+    @ObservationIgnored private let amp = LiveAmp(sampleRate: 44_100)
+    @ObservationIgnored private var ampNodes: (sink: AVAudioSinkNode, source: AVAudioSourceNode)?
+
     init() {
         let synth = self.synth
         source = AVAudioSourceNode(format: format) { _, _, frameCount, bufferList in
@@ -43,6 +57,11 @@ final class AudioEngine {
             center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
                 self?.start()
             }
+        }
+        // Pulling out the headphones would turn the practice amp into a feedback howl.
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, ampOn, !headphonesConnected else { return }
+            stopAmp()
         }
         // A phone call or alarm stops both engines; pick up again when it is over.
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -126,14 +145,18 @@ final class AudioEngine {
             return
         }
 
-        let detector = PitchDetector(sampleRate: Float(format.sampleRate))
+        // Down to a little below the lowest open string of whatever is being played: a bass reaches 41 Hz.
+        let detector = PitchDetector(sampleRate: Float(format.sampleRate), lowestMidi: (Tuning.open.min() ?? 40) - 2)
         node.removeTap(onBus: 0)
         node.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
             guard let samples = buffer.floatChannelData?[0] else { return }
             // Stamp every slice with when it was captured, not when it reached
             // the app, so playing on the beat can be judged fairly.
             let captured = when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : CACurrentMediaTime()
-            detector.process(samples, count: Int(buffer.frameLength), startTime: captured) { frame in
+            detector.process(samples, count: Int(buffer.frameLength), startTime: captured) { analysed in
+                // The expensive per-note checks happen here, on the audio thread, not the main one.
+                var frame = analysed
+                if let self { frame.prepare(self.watchedNotes()) }
                 DispatchQueue.main.async {
                     self?.lastFrame = frame
                     self?.onFrame?(frame)
@@ -152,6 +175,7 @@ final class AudioEngine {
     }
 
     func stopMic() {
+        if ampOn { stopAmp() }
         if micStatus == .listening || input.isRunning {
             input.inputNode.removeTap(onBus: 0)
             input.stop()
@@ -185,10 +209,103 @@ final class AudioEngine {
         }
     }
 
+    /// True when sound goes to headphones or earbuds, so the microphone cannot hear it.
+    var headphonesConnected: Bool {
+        let private_: [AVAudioSession.Port] = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
+        return AVAudioSession.sharedInstance().currentRoute.outputs.contains { private_.contains($0.portType) }
+    }
+
+    private func watchedNotes() -> Set<Int> {
+        watchLock.lock(); defer { watchLock.unlock() }
+        return watched
+    }
+
+    /// Tells the analysis which notes to check closely. Call when the note to play changes.
+    func watch(_ notes: Set<Int>) {
+        watchLock.lock(); watched = notes; watchLock.unlock()
+    }
+
+    // MARK: Practice amp
+
+    /// Plays your own instrument back through the pedals, live, into your headphones.
+    /// Refuses without headphones: through the speaker the mic would hear itself and howl.
+    @MainActor
+    func startAmp(_ pedals: PedalSettings) async -> AmpProblem? {
+        guard headphonesConnected else { return .needsHeadphones }
+        await startMic()
+        guard micStatus == .listening else { return .noMicrophone }
+        amp.setPedals(pedals)
+        guard ampNodes == nil else { ampOn = true; return nil }
+
+        let node = input.inputNode
+        let inFormat = node.outputFormat(forBus: 0)
+        let mono = AVAudioFormat(standardFormatWithSampleRate: inFormat.sampleRate, channels: 1)!
+        let amp = self.amp
+        amp.reset(sampleRate: Float(inFormat.sampleRate))
+        let sink = AVAudioSinkNode { _, frameCount, list in
+            let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
+            if let samples = buffers[0].mData?.assumingMemoryBound(to: Float.self) {
+                amp.write(samples, frames: Int(frameCount))
+            }
+            return noErr
+        }
+        let source = AVAudioSourceNode(format: mono) { _, _, frameCount, list in
+            let buffers = UnsafeMutableAudioBufferListPointer(list)
+            if let samples = buffers[0].mData?.assumingMemoryBound(to: Float.self) {
+                amp.read(samples, frames: Int(frameCount))
+            }
+            return noErr
+        }
+        input.stop()
+        // A short buffer keeps the delay between string and ear small.
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.005)
+        input.attach(sink)
+        input.attach(source)
+        input.connect(node, to: sink, format: inFormat)
+        input.connect(source, to: input.mainMixerNode, format: mono)
+        ampNodes = (sink, source)
+        do {
+            input.prepare()
+            try input.start()
+            ampOn = true
+            return nil
+        } catch {
+            stopAmp()
+            return .noMicrophone
+        }
+    }
+
+    func setAmpPedals(_ pedals: PedalSettings) { amp.setPedals(pedals) }
+
+    func stopAmp() {
+        ampOn = false
+        guard let nodes = ampNodes else { return }
+        let wasRunning = input.isRunning
+        input.stop()
+        input.detach(nodes.sink)
+        input.detach(nodes.source)
+        ampNodes = nil
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.023)
+        if wasRunning, wantsMic { try? input.start() }
+    }
+
     /// How long a sound takes to leave the speaker after it is scheduled.
     var outputDelay: Double {
         let session = AVAudioSession.sharedInstance()
         return session.outputLatency + session.ioBufferDuration
+    }
+
+    /// A count-in of clicks, then a plain rock beat: kick on 1 and 3, snare on 2 and 4, hi-hat on every eighth.
+    func startDrums(secondsPerBeat: Double, countIn: Double, beats: Double) {
+        for beat in 0..<Int(countIn) {
+            synth.click(after: Double(beat) * secondsPerBeat, accent: true)
+        }
+        for beat in 0..<Int(beats.rounded(.up)) {
+            let at = (countIn + Double(beat)) * secondsPerBeat
+            synth.drum(beat.isMultiple(of: 2) ? .kick : .snare, after: at)
+            synth.drum(.hat, after: at)
+            synth.drum(.hat, after: at + secondsPerBeat / 2)
+        }
     }
 
     /// Clicks once per beat: an accented count-in, then one click for every beat of the stage.

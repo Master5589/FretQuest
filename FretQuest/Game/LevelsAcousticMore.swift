@@ -1,14 +1,14 @@
 import Foundation
 
-// Stages 11-25, 36-65 and 76-100 of the acoustic course.
+// More of the acoustic course's easy, intermediate and hard stages.
 // Every tune used here is traditional or in the public domain.
 extension Level {
     static let acoustic = course(
-        startingAt: 200,
+        .acoustic,
         easy: acousticEasy + acousticEasyMore,
-        intermediate: acousticIntermediate + acousticIntermediateMore,
-        hard: acousticHard + acousticHardMore,
-        encore: acousticStrumming)
+        intermediate: woven(acousticIntermediate + acousticIntermediateMore, Array(acousticGrooves[0..<10])),
+        hard: woven(acousticHard + acousticHardMore, Array(acousticGrooves[10..<20])),
+        encore: acousticFinale)
 
     // MARK: Easy · The Campfire (continued)
     static let acousticEasyMore: [Level] = [

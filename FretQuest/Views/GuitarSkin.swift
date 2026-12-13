@@ -33,49 +33,77 @@ struct GuitarSkin: Identifiable, Equatable {
                    boardTop: Color(red: 0.93, green: 0.80, blue: 0.56), boardBottom: Color(red: 0.84, green: 0.68, blue: 0.42),
                    edge: nil, fretWire: Color(white: 0.55), nut: Color(white: 0.20),
                    strings: Color(white: 0.35),
-                   inlay: .black.opacity(0.75), inlayStyle: .dots, price: 40),
+                   inlay: .black.opacity(0.75), inlayStyle: .dots, price: 60),
 
         GuitarSkin(id: "surf", name: "Seafoam Surf",
                    story: "Rosewood trimmed in seafoam green, after the pastel car-paint finishes surf bands loved in the early 1960s.",
                    boardTop: Color(red: 0.33, green: 0.20, blue: 0.13), boardBottom: Color(red: 0.21, green: 0.12, blue: 0.08),
                    edge: Color(red: 0.56, green: 0.90, blue: 0.78), fretWire: Color(white: 0.75), nut: Color(white: 0.95),
                    strings: Color(red: 0.92, green: 0.90, blue: 0.82),
-                   inlay: Color(red: 0.88, green: 0.82, blue: 0.68), inlayStyle: .dots, price: 80),
+                   inlay: Color(red: 0.88, green: 0.82, blue: 0.68), inlayStyle: .dots, price: 110),
 
         GuitarSkin(id: "sunburst", name: "Sunburst Blues",
                    story: "Cream binding and pearl block inlays, in the manner of the big hollow guitars the blues greats played.",
                    boardTop: Color(red: 0.30, green: 0.17, blue: 0.10), boardBottom: Color(red: 0.16, green: 0.09, blue: 0.05),
                    edge: Color(red: 0.96, green: 0.90, blue: 0.72), fretWire: Color(white: 0.78), nut: Color(red: 0.96, green: 0.92, blue: 0.80),
                    strings: Color(red: 0.92, green: 0.88, blue: 0.76),
-                   inlay: Color(red: 0.93, green: 0.92, blue: 0.86).opacity(0.85), inlayStyle: .blocks, price: 120),
+                   inlay: Color(red: 0.93, green: 0.92, blue: 0.86).opacity(0.85), inlayStyle: .blocks, price: 160),
 
         GuitarSkin(id: "gold", name: "Gold Rush",
                    story: "Gold frets and gold trim, a nod to the gold-painted solid-bodies of the early 1950s.",
                    boardTop: Color(red: 0.26, green: 0.15, blue: 0.09), boardBottom: Color(red: 0.14, green: 0.08, blue: 0.05),
                    edge: Color(red: 0.86, green: 0.68, blue: 0.24), fretWire: Color(red: 0.90, green: 0.74, blue: 0.32), nut: Color(red: 0.97, green: 0.93, blue: 0.80),
                    strings: Color(red: 0.95, green: 0.86, blue: 0.56),
-                   inlay: Color(red: 0.95, green: 0.82, blue: 0.42).opacity(0.9), inlayStyle: .blocks, price: 160),
+                   inlay: Color(red: 0.95, green: 0.82, blue: 0.42).opacity(0.9), inlayStyle: .blocks, price: 210),
 
         GuitarSkin(id: "shred", name: "Ebony Shred",
                    story: "Jet-black ebony, sharp fin inlays and neon trim: the pointy, high-speed guitars of 1980s metal.",
                    boardTop: Color(red: 0.10, green: 0.10, blue: 0.12), boardBottom: Color(red: 0.03, green: 0.03, blue: 0.04),
                    edge: Color(red: 0.55, green: 1.0, blue: 0.20), fretWire: Color(white: 0.85), nut: Color(white: 0.92),
                    strings: Color(white: 0.88),
-                   inlay: Color(red: 0.55, green: 1.0, blue: 0.20).opacity(0.9), inlayStyle: .triangles, price: 200),
+                   inlay: Color(red: 0.55, green: 1.0, blue: 0.20).opacity(0.9), inlayStyle: .triangles, price: 260),
 
         GuitarSkin(id: "polka", name: "Polka Dot",
                    story: "Black with white polka dots, a pattern worn by guitars in both Chicago blues and heavy metal.",
                    boardTop: Color(red: 0.08, green: 0.08, blue: 0.09), boardBottom: Color(red: 0.04, green: 0.04, blue: 0.05),
                    edge: .white, fretWire: Color(white: 0.80), nut: .white,
                    strings: Color(white: 0.90),
-                   inlay: .clear, inlayStyle: .dots, polkaDots: true, price: 250),
+                   inlay: .clear, inlayStyle: .dots, polkaDots: true, price: 310),
 
         GuitarSkin(id: "psychedelic", name: "Psychedelic Sixties",
                    story: "A hand-painted rainbow, after the guitars that players decorated themselves in the summer of 1967.",
                    boardTop: .purple, boardBottom: .orange,
                    edge: Color(red: 1.0, green: 0.85, blue: 0.20), fretWire: Color(white: 0.92), nut: .white,
                    strings: .white,
-                   inlay: .white.opacity(0.9), inlayStyle: .stars, rainbow: true, price: 300),
+                   inlay: .white.opacity(0.9), inlayStyle: .stars, rainbow: true, price: 360),
+
+        GuitarSkin(id: "koa", name: "Island Koa",
+                   story: "Golden koa wood with shell dots, the warm look of a Hawaiian ukulele.",
+                   boardTop: Color(red: 0.62, green: 0.36, blue: 0.16), boardBottom: Color(red: 0.44, green: 0.24, blue: 0.10),
+                   edge: Color(red: 0.95, green: 0.90, blue: 0.78), fretWire: Color(white: 0.80), nut: Color(white: 0.96),
+                   strings: Color(red: 0.96, green: 0.95, blue: 0.90),
+                   inlay: Color(red: 0.85, green: 0.95, blue: 0.92).opacity(0.85), inlayStyle: .dots, price: 420),
+
+        GuitarSkin(id: "tortoise", name: "Tortoiseshell",
+                   story: "Rosewood with mottled tortoiseshell binding, like the jangly twelve-strings of the mid-sixties.",
+                   boardTop: Color(red: 0.30, green: 0.18, blue: 0.11), boardBottom: Color(red: 0.18, green: 0.10, blue: 0.06),
+                   edge: Color(red: 0.55, green: 0.28, blue: 0.10), fretWire: Color(white: 0.76), nut: Color(red: 0.97, green: 0.94, blue: 0.84),
+                   strings: Color(red: 0.92, green: 0.88, blue: 0.76),
+                   inlay: Color(red: 0.95, green: 0.90, blue: 0.78).opacity(0.85), inlayStyle: .triangles, price: 480),
+
+        GuitarSkin(id: "pearl", name: "Arctic Pearl",
+                   story: "White-painted neck with pearl blocks, after the glossy white guitars of glam rock.",
+                   boardTop: Color(white: 0.94), boardBottom: Color(white: 0.80),
+                   edge: Color(white: 0.30), fretWire: Color(white: 0.55), nut: Color(white: 0.25),
+                   strings: Color(white: 0.40),
+                   inlay: Color(red: 0.70, green: 0.80, blue: 0.95), inlayStyle: .blocks, price: 540),
+
+        GuitarSkin(id: "cherry", name: "Cherry Bomb",
+                   story: "Deep cherry red with gold stars, for the stage lights of a big arena encore.",
+                   boardTop: Color(red: 0.55, green: 0.06, blue: 0.10), boardBottom: Color(red: 0.30, green: 0.02, blue: 0.05),
+                   edge: Color(red: 0.95, green: 0.80, blue: 0.35), fretWire: Color(red: 0.92, green: 0.80, blue: 0.45), nut: .white,
+                   strings: Color(white: 0.92),
+                   inlay: Color(red: 1.0, green: 0.84, blue: 0.40), inlayStyle: .stars, price: 600),
     ]
 }
 
@@ -88,7 +116,7 @@ struct SkinSwatch: View {
             NeckPainter(skin: skin).paint(in: &context, board: CGRect(origin: .zero, size: size),
                                           fretXs: [size.width * 0.33, size.width * 0.66],
                                           inlayXs: [size.width * 0.5],
-                                          stringYs: (0..<6).map { (CGFloat($0) + 0.5) * size.height / 6 },
+                                          stringYs: (0..<6).map { (CGFloat($0) + 0.5) * size.height / 6 },   // a swatch always shows six
                                           nutX: nil)
         }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

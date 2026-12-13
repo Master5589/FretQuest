@@ -6,8 +6,10 @@ struct HomeView: View {
     @Environment(GameState.self) private var game
     @State private var showShop = false
     @State private var showGuide = false
+    @State private var showTiming = false
+    @State private var showStages = false
+    @State private var showSettings = false
     @State private var cover: Cover?
-    @State private var reminderNote: String?
 
     /// The pages that cover the map: a stage, or the Pedal Lab.
     enum Cover {
@@ -69,7 +71,28 @@ struct HomeView: View {
         .fullScreenCover(isPresented: $showGuide) {
             GuitarGuideView()
         }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+                .presentationDetents([.large])
+        }
+        .sheet(isPresented: $showTiming) {
+            TimingView()
+                .presentationDetents([.large])
+        }
+        .sheet(isPresented: $showStages) {
+            CustomStagesView(onPlay: { level in
+                showStages = false
+                cover = .level(level)
+            })
+            .presentationDetents([.large])
+        }
         .accessibilityHidden(cover != nil)
+        // Straight from onboarding: into stage 1, so the first thing you do is play.
+        .onAppear {
+            guard game.openFirstStage else { return }
+            game.openFirstStage = false
+            if let first = game.levels.first { cover = .level(first) }
+        }
         // Stages and the Pedal Lab cover the map in place and fade in and out.
         .overlay {
             if let cover {
@@ -96,6 +119,9 @@ struct HomeView: View {
                 }
             toolButton("Guide", "book.fill") { showGuide = true }
             toolButton("Pedals", "slider.horizontal.3") { cover = .pedals }
+            toolButton("Timing", "metronome.fill") { showTiming = true }
+            toolButton("Make", "pencil.and.scribble") { showStages = true }
+            toolButton("Settings", "gearshape.fill") { showSettings = true }
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
@@ -116,7 +142,10 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .accessibilityHint(title == "Shop" ? "Backgrounds and guitar skins. You have \(game.coins) coins."
                            : title == "Guide" ? "Parts of the guitar, a tuner, and cleaning"
-                           : "Try effects pedals")
+                           : title == "Timing" ? "How early or late your notes land, this week"
+                           : title == "Make" ? "Write your own stages and share them as codes"
+                           : title == "Settings" ? "Reminders, capo, left-handed, and the beat"
+                           : "Try effects pedals and the practice amp")
     }
 
     private var profile: some View {
@@ -155,73 +184,78 @@ struct HomeView: View {
             }
             .accessibilityElement(children: .combine)
 
-            streakPanel
+            if !game.isMaster {
+                let real = game.levels.filter(game.clearedForReal).count
+                Label("\(real) of \(game.levels.count) cleared on a real \(game.track.noun)", systemImage: "mic.fill")
+                    .font(.game(.caption, weight: .semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityHint("Clear every stage with the microphone to earn the \(game.track.masterTitle) title.")
+            }
 
-            Picker("Guitar", selection: $game.track) {
+            streakLine
+            playNextButton
+
+            Picker("Instrument", selection: $game.track) {
                 ForEach(Track.allCases) { track in
                     Label(track.title, systemImage: track.symbol).tag(track)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
+            .tint(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(0.12), in: Capsule())
 
             Picker("How you play", selection: $game.inputMode) {
                 Label("Touch", systemImage: "hand.tap.fill").tag(InputMode.touch)
-                Label("Guitar", systemImage: "mic.fill").tag(InputMode.mic)
+                Label("Mic", systemImage: "mic.fill").tag(InputMode.mic)
             }
             .pickerStyle(.segmented)
         }
         .card(padding: 14)
     }
 
-    /// The daily streak, and the reminder that keeps it going.
-    private var streakPanel: some View {
-        @Bindable var game = game
+    /// The one thing this panel is for: what to play next.
+    @ViewBuilder
+    private var playNextButton: some View {
+        if let next = game.nextLevel {
+            Button {
+                cover = .level(next)
+            } label: {
+                VStack(spacing: 2) {
+                    Label("Play", systemImage: "play.fill")
+                    Text("\(next.number). \(next.title)")
+                        .font(.game(.caption, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(ArcadeButtonStyle(color: game.theme.accent))
+            .accessibilityLabel("Play stage \(next.number), \(next.title)")
+        }
+    }
+
+    /// The daily streak, with the freezes that protect it.
+    private var streakLine: some View {
         let streak = game.currentStreak
-        return VStack(alignment: .leading, spacing: 6) {
+        let freezing = streak > 0 && !game.practicedToday && game.freezesNeededToday > 0
+        return VStack(alignment: .leading, spacing: 2) {
             Label(streak == 0 ? "Play a stage to start a streak"
                   : game.practicedToday ? "\(streak)-day streak"
                   : "\(streak)-day streak · play today to keep it",
                   systemImage: "flame.fill")
                 .font(.game(.footnote))
                 .foregroundStyle(streak > 0 ? .orange : .white)
-                .accessibilityLabel(streak == 0 ? "No streak yet" : "\(streak) day streak")
-
-            Toggle("Daily reminder", isOn: $game.remindersOn)
-                .font(.game(.footnote, weight: .semibold))
-                .tint(game.theme.accent)
-            if game.remindersOn {
-                DatePicker("Remind me at", selection: reminderTime, displayedComponents: .hourAndMinute)
-                    .font(.game(.footnote, weight: .semibold))
-            }
-            if let reminderNote {
-                Text(reminderNote)
+            if freezing {
+                Label("A freeze is holding your streak", systemImage: "snowflake")
+                    .font(.game(.caption, weight: .semibold))
+            } else if game.streakFreezes > 0 {
+                Label("\(game.streakFreezes) streak \(game.streakFreezes == 1 ? "freeze" : "freezes") saved", systemImage: "snowflake")
                     .font(.game(.caption, weight: .semibold))
             }
         }
-        .onChange(of: game.remindersOn) { _, on in
-            reminderNote = nil
-            guard on else { return PracticeReminder.schedule(for: game) }
-            Task {
-                if await PracticeReminder.requestPermission() {
-                    PracticeReminder.schedule(for: game)
-                } else {
-                    game.remindersOn = false
-                    reminderNote = "Notifications are off for FretQuest. You can allow them in Settings."
-                }
-            }
-        }
-        .onChange(of: game.reminderMinute) { PracticeReminder.schedule(for: game) }
-    }
-
-    /// The reminder time as a date for the picker, stored as minutes after midnight.
-    private var reminderTime: Binding<Date> {
-        Binding {
-            Calendar.current.date(bySettingHour: game.reminderMinute / 60, minute: game.reminderMinute % 60,
-                                  second: 0, of: .now) ?? .now
-        } set: { date in
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-            game.reminderMinute = (parts.hour ?? 18) * 60 + (parts.minute ?? 0)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: The road
@@ -313,6 +347,7 @@ struct HomeView: View {
     private func stageCard(_ level: Level) -> some View {
         let earned = game.stars[level.id] ?? 0
         let isNext = game.nextLevel?.id == level.id
+        let unlocked = game.isUnlocked(level)
 
         return Button {
             cover = .level(level)
@@ -325,7 +360,7 @@ struct HomeView: View {
                         .overlay(Circle().strokeBorder(.white.opacity(earned > 0 ? 0.7 : 0.3), lineWidth: 1.5))
                         .shadow(color: earned > 0 ? game.theme.accent.opacity(0.55) : .clear, radius: 7)
                         .frame(width: 52, height: 52)
-                    Image(systemName: level.symbol)
+                    Image(systemName: unlocked ? level.symbol : "lock.fill")
                         .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(earned > 0 ? .black : .white)
                 }
@@ -339,6 +374,18 @@ struct HomeView: View {
             }
             .frame(width: Self.stageWidth - 24, height: Self.stageHeight - 24)
             .card(padding: 12)
+            .opacity(unlocked ? 1 : 0.5)
+            .overlay(alignment: .topTrailing) {
+                if game.clearedForReal(level) {
+                    // Cleared on a real instrument, not just the touch fretboard.
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 11, weight: .black))
+                        .foregroundStyle(.black)
+                        .frame(width: 22, height: 22)
+                        .background(game.theme.accent, in: Circle())
+                        .offset(x: 6, y: -6)
+                }
+            }
             .overlay(alignment: .top) {
                 if isNext {
                     Text("UP NEXT")
@@ -352,8 +399,12 @@ struct HomeView: View {
             }
         }
         .buttonStyle(.plain)
+        .disabled(!unlocked)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Stage \(level.number), \(level.title), \(earned) of 3 stars" + (isNext ? ", up next" : ""))
+        .accessibilityLabel("Stage \(level.number), \(level.title), \(earned) of 3 stars"
+                            + (game.clearedForReal(level) ? ", cleared on a real \(level.track.noun)" : "")
+                            + (isNext ? ", up next" : "")
+                            + (unlocked ? "" : ", locked. Clear the stage before it to open it."))
         .accessibilityAddTraits(.isButton)
     }
 }

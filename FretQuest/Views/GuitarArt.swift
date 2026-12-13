@@ -3,6 +3,8 @@ import SwiftUI
 /// Illustrations of an electric and an acoustic guitar, drawn entirely in code
 /// with real-world proportions: a 25.5 inch scale double-cutaway solid-body
 /// and a dreadnought. Both are generic designs, not copies of any one maker's.
+/// The bass is the solid-body with four heavy strings, and the ukulele is the
+/// flat-top with four nylon ones.
 struct GuitarArtView: View {
     let track: Track
 
@@ -42,10 +44,23 @@ enum GuitarArt {
         let height = min(rect.height, rect.width / aspect)
         let width = height * aspect
         let box = CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height)
-        if track == .electric { electric(&context, Space(rect: box)) } else { acoustic(&context, Space(rect: box)) }
+        count = track.instrument.strings.count
+        nylon = track == .ukulele
+        switch track {
+        case .electric, .bass: electric(&context, Space(rect: box))
+        case .acoustic, .ukulele: acoustic(&context, Space(rect: box))
+        }
     }
 
     // MARK: Shared pieces
+
+    /// How many strings the instrument being drawn has, and whether they are nylon. Set by `draw`.
+    private static var count = 6
+    private static var nylon = false
+    /// Where string `i` sits across the neck, in string gaps from the centre line.
+    private static func across(_ i: Int) -> CGFloat { CGFloat(i) - CGFloat(count - 1) / 2 }
+    /// Strings closer than six are spread a little wider, so four strings fill the same neck.
+    private static var spread: CGFloat { count == 6 ? 1 : 1.35 }
 
     private static let chrome = Gradient(colors: [Color(white: 0.99), Color(white: 0.60), Color(white: 0.93), Color(white: 0.45)])
     private static let ink = Color(red: 0.06, green: 0.04, blue: 0.04)       // the outline round every part
@@ -114,20 +129,22 @@ enum GuitarArt {
         solid(&c, Path(roundedRect: s.r(0.5, nut, nutHalf * 2 + 0.014, 0.008), cornerRadius: 1.2), .color(cream), outline: 0.8)
     }
 
-    /// Six strings from the bridge, over the nut, to their tuning posts.
+    /// The strings, from the bridge, over the nut, to their tuning posts.
     private static func strings(_ c: inout GraphicsContext, _ s: Space, bridge: CGFloat, bridgeGap: CGFloat,
-                                nut: CGFloat, nutGap: CGFloat, posts: [CGPoint], wound: Color, plain: Color) {
-        for string in 0..<6 {
-            let offset = CGFloat(string) - 2.5
+                                nut: CGFloat, nutGap: CGFloat, posts: [CGPoint], wound woundColor: Color, plain: Color) {
+        for string in 0..<count {
+            let offset = across(string) * spread
             var line = Path()
             line.move(to: s.p(0.5 + offset * bridgeGap, bridge))
             line.addLine(to: s.p(0.5 + offset * nutGap, nut))
             line.addLine(to: posts[string])
-            let thickness = max(0.8, s.w(0.0085 - CGFloat(string) * 0.0011))
+            let heavy: CGFloat = count == 4 && !nylon ? 0.004 : 0   // bass strings are much thicker
+            let thickness = max(0.8, s.w(0.0085 + heavy - CGFloat(string) * 0.0011))
+            let isWound = nylon ? false : count == 4 ? true : string < 3
             // A hard shadow just to one side, then the string, then the ridges of a wound string.
             c.stroke(line.offsetBy(dx: thickness / 2 + 0.7, dy: 0), with: .color(.black.opacity(0.55)), lineWidth: max(0.7, thickness * 0.7))
-            c.stroke(line, with: .color(string < 3 ? wound : plain), lineWidth: thickness)
-            if string < 3 {
+            c.stroke(line, with: .color(isWound ? woundColor : plain), lineWidth: thickness)
+            if isWound {
                 c.stroke(line, with: .color(.black.opacity(0.16)), style: StrokeStyle(lineWidth: thickness, dash: [0.6, 1.0]))
                 c.stroke(line, with: .color(.white.opacity(0.65)), lineWidth: max(0.4, thickness * 0.25))
             }
@@ -260,8 +277,8 @@ enum GuitarArt {
                 layer.fill(shape, with: .linearGradient(Gradient(colors: [.white, cream, creamShade]),
                                                         startPoint: CGPoint(x: 0, y: cover.minY), endPoint: CGPoint(x: 0, y: cover.maxY)))
                 layer.stroke(shape, with: .color(ink), lineWidth: 0.9)
-                for pole in 0..<6 {
-                    let x = (CGFloat(pole) - 2.5) * s.w(stringGap(y))
+                for pole in 0..<count {
+                    let x = across(pole) * spread * s.w(stringGap(y))
                     let r = max(1.5, s.w(0.0075))
                     let dot = Path(ellipseIn: CGRect(x: x - r, y: -r, width: r * 2, height: r * 2))
                     layer.fill(dot, with: .linearGradient(Gradient(colors: [.white, Color(white: 0.40)]),
@@ -275,8 +292,8 @@ enum GuitarArt {
         let plate = s.r(0.5, 0.840, 0.22, 0.050)
         c.fill(Path(roundedRect: plate.offsetBy(dx: 1.2, dy: 2), cornerRadius: 2), with: .color(.black.opacity(0.5)))
         solid(&c, Path(roundedRect: plate, cornerRadius: 2), metal(plate))
-        for string in 0..<6 {
-            let x = 0.5 + (CGFloat(string) - 2.5) * bridgeGap
+        for string in 0..<count {
+            let x = 0.5 + across(string) * spread * bridgeGap
             let saddle = s.r(x, 0.832, 0.021, 0.020)
             solid(&c, Path(roundedRect: saddle, cornerRadius: 1.2),
                   .linearGradient(Gradient(colors: [.white, Color(white: 0.58)]), startPoint: saddle.origin, endPoint: CGPoint(x: saddle.minX, y: saddle.maxY)),
@@ -339,8 +356,9 @@ enum GuitarArt {
         solid(&c, head, .linearGradient(Gradient(colors: [Color(red: 0.98, green: 0.83, blue: 0.54), maple]),
                                         startPoint: s.p(0.40, 0.02), endPoint: s.p(0.66, 0.17)), outline: 1.4)
         var posts: [CGPoint] = []
-        for string in 0..<6 {
-            let x = 0.451 + CGFloat(string) * nutGap, y = 0.150 - CGFloat(string) * 0.021
+        for string in 0..<count {
+            let step = CGFloat(5) / CGFloat(count - 1)   // spread the posts along the same edge
+            let x = 0.451 + CGFloat(string) * step * nutGap, y = 0.150 - CGFloat(string) * step * 0.021
             let edgeX = 0.405 + (0.160 - y) / (0.160 - 0.048) * 0.10
             var shaft = Path()
             shaft.move(to: s.p(edgeX + 0.004, y)); shaft.addLine(to: s.p(edgeX - 0.05, y))
@@ -479,8 +497,8 @@ enum GuitarArt {
         saddleLine.move(to: s.p(0.405, saddle + 0.002)); saddleLine.addLine(to: s.p(0.595, saddle - 0.002))
         c.stroke(saddleLine, with: .color(ink), style: StrokeStyle(lineWidth: max(2, s.h(0.004)) + 1.2, lineCap: .round))
         c.stroke(saddleLine, with: .color(.white), style: StrokeStyle(lineWidth: max(2, s.h(0.004)), lineCap: .round))
-        for pin in 0..<6 {
-            let x = 0.5 + (CGFloat(pin) - 2.5) * bridgeGap
+        for pin in 0..<count {
+            let x = 0.5 + across(pin) * spread * bridgeGap
             solid(&c, s.circle(x, 0.797, 0.011), .color(.white), outline: 0.7)
             c.fill(s.circle(x, 0.797, 0.004), with: .color(ink))
         }
@@ -498,11 +516,11 @@ enum GuitarArt {
             layer.stroke(head, with: .color(cream), lineWidth: max(3, s.w(0.016)))
         }
         c.stroke(head, with: .color(ink), lineWidth: 1.4)
-        var posts = [CGPoint](repeating: .zero, count: 6)
+        var posts = [CGPoint](repeating: .zero, count: count)
         // The outer strings go to the posts nearest the nut, so no two strings cross.
-        for row in 0..<3 {
+        for row in 0..<(count / 2) {
             let y = 0.135 - CGFloat(row) * 0.042
-            for (side, string) in [(CGFloat(-1), row), (1, 5 - row)] {
+            for (side, string) in [(CGFloat(-1), row), (1, count - 1 - row)] {
                 let x = 0.5 + side * 0.058
                 var shaft = Path()
                 shaft.move(to: s.p(0.5 + side * 0.105, y)); shaft.addLine(to: s.p(0.5 + side * 0.15, y))
@@ -516,7 +534,7 @@ enum GuitarArt {
         }
 
         strings(&c, s, bridge: saddle, bridgeGap: bridgeGap, nut: nut, nutGap: nutGap, posts: posts,
-                wound: Color(red: 0.86, green: 0.66, blue: 0.34), plain: Color(white: 0.97))
+                wound: Color(red: 0.86, green: 0.66, blue: 0.34), plain: nylon ? Color(red: 0.97, green: 0.95, blue: 0.88) : Color(white: 0.97))
 
         solid(&c, s.circle(0.50, 0.988, 0.013), .linearGradient(chrome, startPoint: s.p(0.49, 0.98), endPoint: s.p(0.51, 0.99)), outline: 0.8)
     }

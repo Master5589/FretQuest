@@ -13,6 +13,7 @@ final class StringSynth {
         case acoustic    // bright and woody, fades quickly
         case clean       // electric guitar straight into the amp
         case overdrive   // electric guitar with the amp pushed until it clips
+        case bass        // bass guitar: round, dark and long
     }
 
     let sampleRate: Float
@@ -45,12 +46,20 @@ final class StringSynth {
     private var clickLevel: Float = 0
     private var clickPhase: Float = 0
     private var clickStep: Float = 0
+
+    /// A simple drum kit for backing beats.
+    enum Drum { case kick, snare, hat }
+    private var pendingDrums: [(framesLeft: Int, drum: Drum)] = []
+    private var kickLevel: Float = 0, kickPhase: Float = 0, kickFrequency: Float = 0
+    private var snareLevel: Float = 0
+    private var hatLevel: Float = 0, lastNoise: Float = 0
+    private var noiseSeed: UInt32 = 22_222
     private var lastOutput: Float = 0
 
     init(sampleRate: Float = 44_100) {
         self.sampleRate = sampleRate
         chain = PedalChain(sampleRate: sampleRate)
-        let size = Int(sampleRate / 60) + 4   // long enough for notes down to 60 Hz
+        let size = Int(sampleRate / 30) + 4   // long enough for a bass, down to 30 Hz
         voices = Array(repeating: Voice(buffer: [Float](repeating: 0, count: size)), count: 6)
     }
 
@@ -74,6 +83,13 @@ final class StringSynth {
         lock.unlock()
     }
 
+    /// Plucks an exact note on a string, ignoring the capo. The tuner uses this.
+    func pluck(midi: Int, string: Int, after seconds: Double = 0) {
+        lock.lock()
+        pending.append(Pluck(framesLeft: Int(seconds * Double(sampleRate)), string: string, midi: midi, velocity: 1))
+        lock.unlock()
+    }
+
     /// Schedules one metronome click. The accented click is higher and louder.
     func click(after seconds: Double, accent: Bool = false) {
         lock.lock()
@@ -81,10 +97,19 @@ final class StringSynth {
         lock.unlock()
     }
 
+    /// Schedules one drum hit.
+    func drum(_ drum: Drum, after seconds: Double) {
+        lock.lock()
+        pendingDrums.append((Int(seconds * Double(sampleRate)), drum))
+        lock.unlock()
+    }
+
     func silence() {
         lock.lock()
         pending.removeAll()
         pendingClicks.removeAll()
+        pendingDrums.removeAll()
+        kickLevel = 0; snareLevel = 0; hatLevel = 0
         for i in voices.indices { voices[i].framesLeft = 0 }
         lock.unlock()
     }
@@ -152,6 +177,36 @@ final class StringSynth {
                 clickLevel *= 0.9975
             }
         }
+
+        // Drums, also after the amp: a falling sine for the kick, noise for snare and hi-hat.
+        var d = 0
+        while d < pendingDrums.count {
+            if pendingDrums[d].framesLeft < frames {
+                switch pendingDrums[d].drum {
+                case .kick: kickLevel = 0.7; kickFrequency = 120; kickPhase = 0
+                case .snare: snareLevel = 0.35
+                case .hat: hatLevel = 0.12
+                }
+                pendingDrums.remove(at: d)
+            } else {
+                pendingDrums[d].framesLeft -= frames
+                d += 1
+            }
+        }
+        guard kickLevel > 0.001 || snareLevel > 0.001 || hatLevel > 0.001 else { return }
+        for n in 0..<frames {
+            noiseSeed = noiseSeed &* 1_664_525 &+ 1_013_904_223
+            let noise = Float(noiseSeed >> 8) / Float(1 << 24) * 2 - 1
+            out[n] += sin(kickPhase) * kickLevel
+            kickPhase += 2 * Float.pi * kickFrequency / sampleRate
+            kickFrequency = max(45, kickFrequency * 0.9993)
+            kickLevel *= 0.9993
+            out[n] += noise * snareLevel
+            snareLevel *= 0.9985
+            out[n] += (noise - lastNoise) * hatLevel   // a crude high-pass: only the fizz
+            lastNoise = noise
+            hatLevel *= 0.996
+        }
     }
 
     private func start(_ pluck: Pluck) {
@@ -161,7 +216,7 @@ final class StringSynth {
         voices[index].delay = sampleRate / frequency - 0.5
         // Lose half the volume after `halfLife` seconds, whatever the pitch.
         let acoustic = tone == .acoustic
-        let halfLife: Float = acoustic ? (frequency < 150 ? 0.7 : 0.45) : (frequency < 150 ? 0.9 : 0.6)
+        let halfLife: Float = tone == .bass ? 1.3 : acoustic ? (frequency < 150 ? 0.7 : 0.45) : (frequency < 150 ? 0.9 : 0.6)
         voices[index].damping = pow(0.5, 1 / (halfLife * frequency))
         voices[index].previous = 0
         voices[index].framesLeft = Int(sampleRate * 4)
@@ -171,7 +226,7 @@ final class StringSynth {
         // loop with that pulse shape. It is then low-passed so the overtones
         // fade the higher they go, and scaled to full volume. An acoustic
         // guitar keeps more of its overtones, so it sounds brighter.
-        let cutoff = acoustic ? max(1500, frequency * 12) : max(600, frequency * 5)
+        let cutoff = acoustic ? max(1500, frequency * 12) : tone == .bass ? max(350, frequency * 6) : max(600, frequency * 5)
         let smoothing = 1 - exp(-2 * Float.pi * cutoff / sampleRate)
         let period = sampleRate / frequency
         let size = voices[index].buffer.count

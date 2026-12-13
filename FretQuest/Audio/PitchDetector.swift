@@ -12,10 +12,26 @@ struct AnalysisFrame {
     /// The most recent raw audio, newest sample last, for checking specific notes.
     var samples: [Float] = []
     var sampleRate: Float = 44_100
+    /// `mismatch` results worked out ahead of time on the audio thread, by MIDI note.
+    var known: [Int: Float] = [:]
+
+    /// Works out, on the thread that calls it, everything `contains(note:)` needs for these
+    /// notes, plus the single pitch the detector heard. Done on the audio thread, this keeps
+    /// the heavy part of listening off the main thread.
+    mutating func prepare(_ notes: Set<Int>) {
+        var wanted = notes
+        if let midi { wanted.insert(Int(midi.rounded())) }
+        for note in wanted {
+            for candidate in [note, note + 12, note + 19] where known[candidate] == nil {
+                known[candidate] = mismatch(forMidi: candidate)
+            }
+        }
+    }
 
     /// Is this note sounding, possibly among other ringing strings?
-    func contains(note midi: Int) -> Bool {
-        let own = mismatch(forMidi: midi)
+    /// Pass `own` when you already have this note's mismatch, to save working it out again.
+    func contains(note midi: Int, own given: Float? = nil) -> Bool {
+        let own = given ?? mismatch(forMidi: midi)
         guard own < 0.65 else { return false }
         // A higher string that is still ringing can pass for part of a lower
         // note: every second overtone of a G lines up with the C below it, and
@@ -37,6 +53,7 @@ struct AnalysisFrame {
     /// while other strings are still ringing. A plain "what is the one pitch?"
     /// detector fails there: two ringing strings blend into the pitch of neither.
     func mismatch(forMidi midi: Int) -> Float {
+        if let cached = known[midi] { return cached }
         let window = 2048, repeats = 12
         let tolerance: Float = 0.0175   // about 30 cents of mistuning either way
         let period = sampleRate / Pitch.frequency(Float(midi))
@@ -89,6 +106,8 @@ final class PitchDetector {
     static let chromaRange: ClosedRange<Float> = 107...1100
 
     private let sampleRate: Float
+    /// The lowest pitch worth looking for, in Hz: a little under the instrument's lowest string.
+    private let lowest: Float
     private let hop = 2048
     private let yinWindow = 2048
     private let fftSize = PitchDetector.fftLength
@@ -105,8 +124,9 @@ final class PitchDetector {
     private var window: [Float]
     private var binPitchClass: [Int]   // note name for each FFT bin, -1 if outside the guitar's range
 
-    init(sampleRate: Float) {
+    init(sampleRate: Float, lowestMidi: Int = Instrument.guitar.lowest) {
         self.sampleRate = sampleRate
+        lowest = min(70, Pitch.frequency(Float(lowestMidi)) * 0.9)
         let size = Self.fftLength
         ring = [Float](repeating: 0, count: size)
         fftSetup = vDSP_create_fftsetup(14, FFTRadix(kFFTRadix2))!
@@ -166,7 +186,8 @@ final class PitchDetector {
         frame.brightness = (jumps / Float(hop)).squareRoot() / frame.level
 
         frame.sampleRate = sampleRate
-        frame.samples = Array(recent[(fftSize - 12_288)...])
+        // Twelve periods of a bass's low E (41 Hz) plus the window: keep the whole buffer.
+        frame.samples = recent
         frame.midi = yin(recent)
         frame.chroma = chroma(recent)
         return frame
@@ -175,7 +196,7 @@ final class PitchDetector {
     // MARK: Single notes (YIN)
 
     private func yin(_ recent: [Float]) -> Float? {
-        let maxLag = Int(sampleRate / 70)     // lowest pitch we care about: 70 Hz
+        let maxLag = Int(sampleRate / lowest)  // lowest pitch we care about
         let minLag = Int(sampleRate / 1300)   // highest: 1300 Hz
         let start = fftSize - yinWindow - maxLag - 1
 

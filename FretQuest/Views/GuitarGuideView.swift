@@ -64,7 +64,9 @@ struct GuitarGuideView: View {
     @State private var tab = Tab.parts
     @State private var selected = 1
 
-    private var parts: [GuitarPart] { track == .electric ? GuitarPart.electric : GuitarPart.acoustic }
+    private var parts: [GuitarPart] { solidBody ? GuitarPart.electric : GuitarPart.acoustic }
+    /// The bass is drawn as a solid-body and the ukulele as a flat-top, so they share those parts.
+    private var solidBody: Bool { track == .electric || track == .bass }
 
     var body: some View {
         ZStack {
@@ -117,11 +119,11 @@ struct GuitarGuideView: View {
         .onAppear {
             track = game.track
             audio.synth.setPedals(nil)
-            audio.synth.setTone(game.track == .acoustic ? .acoustic : .clean)
+            audio.synth.setTone(game.track == .electric ? .clean : Level.tone(for: game.track))
         }
         .onChange(of: track) { _, new in
             selected = 1
-            audio.synth.setTone(new == .acoustic ? .acoustic : .clean)
+            audio.synth.setTone(new == .electric ? .clean : Level.tone(for: new))
         }
     }
 
@@ -177,7 +179,7 @@ struct GuitarGuideView: View {
             ("Change old strings", "Dull, rough or rusty strings need replacing, about every three months."),
             ("Store it safely", "Keep it in its case, away from heat, sun and very dry or damp air."),
         ]
-        let items = shared + (track == .electric ? electric : acoustic)
+        let items = shared + (solidBody ? electric : acoustic)
 
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), spacing: 10, alignment: .top)], spacing: 10) {
             ForEach(items.indices, id: \.self) { i in
