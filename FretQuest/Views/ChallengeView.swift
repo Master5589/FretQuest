@@ -23,12 +23,20 @@ struct ChallengeView: View {
         _session = State(initialValue: ChallengeSession(level: level))
     }
 
-    private var usesMic: Bool { game.inputMode == .mic }
+    /// Listening through the microphone: a real instrument, or singing.
+    private var usesMic: Bool { game.inputMode != .touch }
+    private var sings: Bool { game.inputMode == .voice }
+    /// The touch fretboard works without a mic, and in Sing mode for chords, which can't be sung.
+    private var canTouch: Bool {
+        if case .chord = session.current { return !usesMic || sings }
+        return !usesMic
+    }
 
     /// The stage as it is played now. Through the mic a fast strumming stage is
     /// slowed to the fastest tempo the mic can check every strum at.
     private var playable: Level {
-        guard usesMic, let limit = level.micTempoLimit else { return level }
+        // Only ever slows a stage down: the speed trainer's slower tempo must stay slower.
+        guard usesMic, let limit = level.micTempoLimit, let bpm = level.bpm, bpm > limit else { return level }
         var slower = level
         slower.bpm = limit
         return slower
@@ -41,8 +49,9 @@ struct ChallengeView: View {
                 upright
             }
         }
-        .sensoryFeedback(.success, trigger: session.hitCount)
-        .sensoryFeedback(.error, trigger: session.missCount)
+        // Only when a count goes up: a restart drops them to zero, and that is not a hit.
+        .sensoryFeedback(.success, trigger: session.hitCount) { old, new in new > old }
+        .sensoryFeedback(.error, trigger: session.missCount) { old, new in new > old }
         .onDisappear {
             audio.onFrame = nil
             audio.stopMic()
@@ -75,6 +84,11 @@ struct ChallengeView: View {
         }
         // Tell the microphone which notes to check closely, so that work happens off the main thread.
         .onChange(of: session.index) { audio.watch(session.listeningFor) }
+        // A step was played right: say so, and where to go next (VoiceOver, or the spoken coach in headphones).
+        .onChange(of: session.hitCount) { old, new in
+            guard new > old else { return }
+            Coach.heard(next: session.current, speaks: game.spokenCoach && audio.soundCantReachInput)
+        }
         .onChange(of: session.isFinished) { _, done in
             guard done else { return }
             let finished = session
@@ -103,7 +117,7 @@ struct ChallengeView: View {
                     BeatBar(session: session, accent: game.theme.accent)
                 }
                 playArea
-                if usesMic { MicHUD(accent: game.theme.accent, clickHint: session.isTimed && !audio.headphonesConnected) }
+                if usesMic { MicHUD(accent: game.theme.accent, clickHint: session.isTimed && !audio.soundCantReachInput) }
                 noticeCard
                 footer(stacked: false)
             }
@@ -131,7 +145,7 @@ struct ChallengeView: View {
                     VStack(spacing: 10) {
                         prompt
                         StepChips(level: level, index: session.index, results: session.results, accent: game.theme.accent)
-                                if usesMic { MicHUD(accent: game.theme.accent, clickHint: session.isTimed && !audio.headphonesConnected) }
+                                if usesMic { MicHUD(accent: game.theme.accent, clickHint: session.isTimed && !audio.soundCantReachInput) }
                         noticeCard
                         footer(stacked: true)
                     }
@@ -151,8 +165,8 @@ struct ChallengeView: View {
             FretboardView(
                 startFret: level.startFret, fretCount: level.fretCount,
                 dots: dots, muted: mutedStrings, accent: game.theme.accent,
-                onTap: usesMic ? nil : { session.tap($0, at: CACurrentMediaTime()) })
-            if !usesMic, case .chord(let chord) = session.current {
+                onTap: canTouch ? { session.tap($0, at: CACurrentMediaTime()) } : nil)
+            if canTouch, case .chord(let chord) = session.current {
                 StrumStrip(strings: chord.soundingStrings, ready: session.fingersPlaced,
                            accent: game.theme.accent, stroke: level.strokes?[session.index]) { string, delay, down in
                     session.strum(string: string, delay: delay, down: down, at: CACurrentMediaTime())
@@ -172,14 +186,17 @@ struct ChallengeView: View {
 
         let fresh = ChallengeSession(level: playable)
         fresh.usesMic = usesMic
+        fresh.sings = sings
         fresh.play = { [audio] position, delay in audio.synth.pluck(position, after: delay) }
         audio.onFrame = usesMic ? { frame in fresh.hear(frame) } : nil
         audio.watch(fresh.listeningFor)
         session = fresh
         run += 1
 
+        Coach.say("\(level.challenge). " + Coach.describe(fresh.current) + (fresh.isTimed ? ". Four-beat count-in." : ""),
+                  speaks: game.spokenCoach && audio.soundCantReachInput)
         guard fresh.isTimed else { return }
-        if usesMic, !audio.headphonesConnected {
+        if usesMic, !audio.soundCantReachInput {
             // No click through the speaker: the microphone would hear it as a note. Follow the beat bar,
             // or plug in headphones to hear the click.
             fresh.begin(at: CACurrentMediaTime())
@@ -209,7 +226,7 @@ struct ChallengeView: View {
         } else if game.tuning != .standard {
             // Stages are written for standard tuning; a guitar left in Drop D gets its low notes marked wrong.
             notice = "Your tuner is set to \(game.tuning.title). This stage is in standard tuning, so tune back first or some notes will be marked wrong."
-        } else if let limit = level.micTempoLimit {
+        } else if let limit = level.micTempoLimit, (level.bpm ?? 0) > limit {
             notice = "Through the mic this strum is checked at \(limit) BPM, the fastest the mic can follow. On the touch strum bar it runs at \(level.bpm ?? limit)."
         } else {
             notice = nil
@@ -264,6 +281,13 @@ struct ChallengeView: View {
 
     @ViewBuilder
     private var noticeCard: some View {
+        if audio.soundFailed {
+            Label("FretQuest couldn't start its sound, so you won't hear notes or the click. Close any app that's using audio, then come back.",
+                  systemImage: "speaker.slash.fill")
+                .font(.game(.footnote, weight: .semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card(padding: 12)
+        }
         if let notice {
             Text(notice)
                 .font(.game(.footnote, weight: .semibold))
@@ -274,6 +298,7 @@ struct ChallengeView: View {
 
     private var promptTitle: String {
         guard let step = session.current else { return "Stage finished" }
+        if sings, case .note = step { return "Sing \(level.label(ofStep: session.index))" }
         return "Play \(level.label(ofStep: session.index))"
     }
 
@@ -287,10 +312,10 @@ struct ChallengeView: View {
         case .chord:
             if let stroke = level.strokes?[session.index] {
                 // The mic hears the chord and when it lands, not which way your hand moved.
-                if usesMic { return "Strum \(stroke == .down ? "down" : "up") on the beat. Follow the arrows: the mic checks the chord and the timing, not the direction." }
+                if usesMic, !sings { return "Strum \(stroke == .down ? "down" : "up") on the beat. Follow the arrows: the mic checks the chord and the timing, not the direction." }
                 return session.nudge ?? "Swipe \(stroke == .down ? "down" : "up") the strum bar when the marker reaches the line."
             }
-            if usesMic { return "Strum it on your \(level.track.noun)." }
+            if usesMic, !sings { return "Strum it on your \(level.track.noun)." }
             if let nudge = session.nudge { return nudge }
             if session.fingersPlaced {
                 return session.isTimed ? "Strum when the marker reaches the line." : "Now swipe or tap the strum bar."
@@ -535,7 +560,7 @@ private struct MicHUD: View {
                 Text(tuning(cents))
                     .font(.game(.caption, weight: .semibold))
                 if clickHint {
-                    Label("Plug in headphones to hear the click.", systemImage: "headphones")
+                    Label("Plug in headphones, or play through an iRig or USB interface, to hear the click.", systemImage: "headphones")
                         .font(.game(.caption, weight: .semibold))
                         .opacity(0.8)
                 }

@@ -9,6 +9,11 @@ struct OnboardingView: View {
     @State private var isTuning = false
     /// Shown when the microphone could not be used, so the choice doesn't just silently change.
     @State private var micNote: String?
+    /// "I can already play": run the placement check instead of starting at stage 1.
+    @State private var canPlay = false
+    @State private var showTour = false
+    /// While the microphone permission question is up, the choices can't be tapped twice.
+    @State private var isAsking = false
 
     /// Your own one-line reason for making this app. Shown under the intro when it is not empty.
     static let creatorNote = ""
@@ -76,6 +81,15 @@ struct OnboardingView: View {
                             .italic()
                             .multilineTextAlignment(.center)
                     }
+                    Button {
+                        game.track = .electric   // the tour is played on an electric guitar
+                        showTour = true
+                    } label: {
+                        Label("New here? Take the 3-minute tour", systemImage: "sparkles")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(ArcadeButtonStyle(color: .white.opacity(0.25), textColor: .white))
+                    .frame(maxWidth: 420)
                 }
                 .padding(.vertical, 16)
             }
@@ -113,6 +127,9 @@ struct OnboardingView: View {
                                color: .white) {
                             Task { await finish(with: .touch) }
                         }
+                        Toggle("I can already play: start with a quick placement check", isOn: $canPlay)
+                            .font(.game(.footnote, weight: .semibold))
+                            .tint(game.theme.accent)
                     } else {
                         Text("What are you learning?")
                             .font(.game(.headline))
@@ -134,6 +151,15 @@ struct OnboardingView: View {
         }
         .padding(.horizontal, 20)
         .frame(maxWidth: 1000)
+        .disabled(isAsking)
+        .fullScreenCover(isPresented: $showTour) {
+            TourView(onDone: {
+                showTour = false
+                game.inputMode = .touch
+                game.tourJustFinished = true
+                game.hasOnboarded = true
+            })
+        }
     }
 
     private func choice(symbol: String, art: Track? = nil, title: String, detail: String, color: Color,
@@ -165,14 +191,16 @@ struct OnboardingView: View {
 
     /// Onboarding ends inside stage 1, so the first thing you do is play a note and hear it counted.
     private func startPlaying() {
-        game.openFirstStage = true
+        if canPlay { game.openPlacement = true } else { game.openFirstStage = true }
         game.hasOnboarded = true
     }
 
     private func finish(with mode: InputMode) async {
         if mode == .mic {
             // Ask now, right after explaining why. If the answer is no, touch still works.
+            isAsking = true
             await audio.startMic()
+            isAsking = false
             if audio.micStatus == .listening {
                 game.inputMode = .mic
                 // Leave the mic on: the tuner picks it up, and stops it when onboarding ends.
@@ -186,7 +214,7 @@ struct OnboardingView: View {
             return
         }
         game.inputMode = .touch
-        game.openFirstStage = true
+        if canPlay { game.openPlacement = true } else { game.openFirstStage = true }
         game.hasOnboarded = true
     }
 }

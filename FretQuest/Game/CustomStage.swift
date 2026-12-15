@@ -118,8 +118,11 @@ struct CustomStage: Codable, Identifiable, Equatable {
         guard let places = try? positions() else { return nil }
         let fretted = places.map(\.fret).filter { $0 > 0 }
         let low = fretted.min() ?? 0, high = fretted.max() ?? 0
-        let start = high <= 5 ? 0 : low
-        let width = start == 0 ? 5 : max(5, high - low + 1)
+        // An open string needs the nut on screen, so a stage that mixes open strings with
+        // high frets shows the neck from the nut up; otherwise the open note could never be tapped.
+        let hasOpen = places.contains { $0.fret == 0 }
+        let start = (high <= 5 || hasOpen) ? 0 : low
+        let width = start == 0 ? max(5, high) : max(5, high - low + 1)
         let palette = Tuning.using(track.instrument) { Array(Set(places)).sorted { $0.midi < $1.midi } }
         var level = Level(
             title: title, symbol: "pencil.and.scribble",
@@ -127,7 +130,8 @@ struct CustomStage: Codable, Identifiable, Equatable {
             cards: [card(title, "Your own stage. Tap each dot to hear the notes it uses, then play it through.", .notes(palette))],
             challenge: title, steps: places.map { .note($0) },
             startFret: start, fretCount: width, bpm: bpm)
-        level.id = -abs(id.hashValue % 1_000_000) - 1
+        // Stable across launches (hashValue is not): between -1 and -1,000,000, clear of holiday stages.
+        level.id = -1 - Level.id(track, id) % 1_000_000
         level.customTrack = track
         level.shareCode = code
         return level

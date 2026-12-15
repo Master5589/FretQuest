@@ -34,7 +34,7 @@ struct ResultsView: View {
     /// How early or late this run's notes landed, on average, in milliseconds.
     /// Only for real-instrument runs: a tap on glass has its own delay.
     private var lean: Int? {
-        guard session.isTimed, session.usesMic, !session.offsets.isEmpty else { return nil }
+        guard session.isTimed, session.onRealInstrument, !session.offsets.isEmpty else { return nil }
         return Int((session.offsets.reduce(0, +) / Double(session.offsets.count) * 1000).rounded())
     }
 
@@ -84,7 +84,7 @@ struct ResultsView: View {
         }
         .onAppear {
             shareImage = ShareCard.render(level: level, stars: session.stars, streak: game.currentStreak,
-                                          lean: lean, onGuitar: session.usesMic, theme: game.theme)
+                                          lean: lean, onGuitar: session.onRealInstrument, theme: game.theme)
             for i in 1...3 {
                 withAnimation(.spring(duration: 0.4, bounce: 0.5).delay(Double(i) * 0.25)) { starsShown = i }
             }
@@ -147,10 +147,10 @@ struct ResultsView: View {
                     .frame(maxWidth: .infinity)
             }
             if session.passed, !level.isCustom {
-                Label(session.usesMic ? "Played on a real \(level.track.noun): this stage earns its mic badge."
+                Label(session.onRealInstrument ? "Played on a real \(level.track.noun): this stage earns its mic badge."
                       : game.clearedForReal(level) ? "You've already cleared this one on a real \(level.track.noun)."
                       : "Played on the touch fretboard. Clear it on a real \(level.track.noun) for the mic badge.",
-                      systemImage: session.usesMic || game.clearedForReal(level) ? "mic.fill" : "hand.tap.fill")
+                      systemImage: session.onRealInstrument || game.clearedForReal(level) ? "mic.fill" : "hand.tap.fill")
                     .font(.game(.footnote, weight: .semibold))
                     .frame(maxWidth: .infinity)
             }

@@ -21,9 +21,9 @@ extension Level {
 
     static var bassEasy: [Level] {
         let stages: [Level?] = [
-            melody("Meet the Strings", "speaker.wave.3.fill", "The four open strings are E, A, D and G.", "Open-string roll call",
-                   "From the thickest string to the thinnest: E, A, D, G. They are the same notes as a guitar's lowest four, an octave lower. Pluck with the side of your fingertip, not the tip.",
-                   "E1 A1 D2 G2 G2 D2 A1 E1"),
+            melody("Meet the Strings", "speaker.wave.3.fill", "The four open strings are E, A, D and G.", "Open-string groove",
+                   "From the thickest string to the thinnest: E, A, D, G. They are the same notes as a guitar's lowest four, an octave lower. This groove keeps coming back to low E, the way a bass line does. Pluck with the side of your fingertip.",
+                   "E1 E1 A1 E1 D2 E1 A1 E1 G2 D2 A1 E1"),
             melody("Two-Finger Pluck", "hand.raised.fingers.spread.fill", "Plucking with two fingers, one after the other.", "Walking fingers",
                    "Bass players alternate their first and middle fingers, like legs walking. Two plucks on each string.",
                    "E1 E1 A1 A1 D2 D2 G2 G2"),

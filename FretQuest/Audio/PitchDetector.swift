@@ -14,6 +14,10 @@ struct AnalysisFrame {
     var sampleRate: Float = 44_100
     /// `mismatch` results worked out ahead of time on the audio thread, by MIDI note.
     var known: [Int: Float] = [:]
+    /// For the X-ray screen only: how unlike itself the sound is at each lag (YIN's curve),
+    /// and the lag of the dip it picked as the pitch.
+    var yinCurve: [Float]? = nil
+    var yinDip: Int? = nil
 
     /// Works out, on the thread that calls it, everything `contains(note:)` needs for these
     /// notes, plus the single pitch the detector heard. Done on the audio thread, this keeps
@@ -106,6 +110,10 @@ final class PitchDetector {
     static let chromaRange: ClosedRange<Float> = 107...1100
 
     private let sampleRate: Float
+    /// Keep YIN's working for the X-ray screen. Off in normal play, where nothing needs it.
+    var showsWorking = false
+    private var lastCurve: [Float] = []
+    private var lastDip: Int?
     /// The lowest pitch worth looking for, in Hz: a little under the instrument's lowest string.
     private let lowest: Float
     private let hop = 2048
@@ -189,6 +197,10 @@ final class PitchDetector {
         // Twelve periods of a bass's low E (41 Hz) plus the window: keep the whole buffer.
         frame.samples = recent
         frame.midi = yin(recent)
+        if showsWorking {
+            frame.yinCurve = lastCurve
+            frame.yinDip = lastDip
+        }
         frame.chroma = chroma(recent)
         return frame
     }
@@ -217,6 +229,8 @@ final class PitchDetector {
             if runningSum > 0 { normalized[lag] = difference[lag] * Float(lag) / runningSum }
         }
 
+        if showsWorking { lastCurve = normalized; lastDip = nil }
+
         // Step 3: take the first clear dip, then walk to the bottom of it.
         // "Clear" normally means below 0.2. When other strings are still
         // ringing no dip gets that low, so allow anything close to the deepest one.
@@ -234,6 +248,7 @@ final class PitchDetector {
             lag += 1
         }
         guard best > 0 else { return nil }
+        if showsWorking { lastDip = best }
 
         // Step 4: fit a parabola through the dip for sub-sample accuracy.
         let a = normalized[best - 1], b = normalized[best], c = normalized[best + 1]

@@ -50,7 +50,8 @@ extension Song {
         title: "Westminster Chimes", symbol: "bell.fill", name: "Westminster Quarters",
         skill: "Four notes, rearranged four ways.",
         about: "The chime clock towers ring every quarter hour. It was written in 1793 for a church in Cambridge, England, and later made famous by Big Ben in London.",
-        notes: "E4 C4 D4 G3 G3 D4 E4 C4 E4 D4 C4 G3 G3 D4 E4 C4",
+        // The full hour chime: changes 2, 3, 4 and 5 of the five Westminster changes.
+        notes: "C4 E4 D4 G3 C4 D4 E4 C4 E4 C4 D4 G3 G3 D4 E4 C4",
         beats: [1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 2])
 
     static let clementine = Song(

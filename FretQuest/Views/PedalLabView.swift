@@ -217,7 +217,7 @@ struct PedalLabView: View {
         }
         // The headphones came out: the amp turned itself off before it could howl.
         .onChange(of: audio.ampOn) { _, on in
-            if !on, !audio.headphonesConnected { ampNote = "Practice amp off: headphones unplugged." }
+            if !on, !audio.soundCantReachInput { ampNote = "Practice amp off: headphones unplugged." }
         }
         .safeAreaInset(edge: .bottom) {
             if let ampNote {
@@ -243,7 +243,7 @@ struct PedalLabView: View {
                 Task {
                     switch await audio.startAmp(board.settings) {
                     case .needsHeadphones?:
-                        ampNote = "Plug in headphones first. Through the speaker, the mic would hear itself and howl."
+                        ampNote = "Plug in headphones, or plug your guitar in through an iRig or USB interface, first. Through the speaker and mic, it would hear itself and howl."
                     case .noMicrophone?:
                         ampNote = "The microphone isn't available. You can allow it in Settings."
                     case nil:

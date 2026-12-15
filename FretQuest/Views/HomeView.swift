@@ -15,6 +15,7 @@ struct HomeView: View {
     enum Cover {
         case level(Level)
         case pedals
+        case placement
     }
 
     /// One stop on the road: a venue sign, or a stage.
@@ -63,7 +64,9 @@ struct HomeView: View {
         }
         .foregroundStyle(.white)
         // Always in reach: the shop, the guitar guide and the pedal lab stay pinned along the top.
-        .safeAreaInset(edge: .top, spacing: 0) { toolBar }
+        // The shop, coins and tools wait until the first stage is cleared: before that,
+        // the screen says one thing, what to play next.
+        .safeAreaInset(edge: .top, spacing: 0) { if !game.stars.isEmpty { toolBar } }
         .sheet(isPresented: $showShop) {
             ShopView()
                 .presentationDetents([.large])
@@ -89,9 +92,13 @@ struct HomeView: View {
         .accessibilityHidden(cover != nil)
         // Straight from onboarding: into stage 1, so the first thing you do is play.
         .onAppear {
-            guard game.openFirstStage else { return }
-            game.openFirstStage = false
-            if let first = game.levels.first { cover = .level(first) }
+            if game.openPlacement {
+                game.openPlacement = false
+                cover = .placement
+            } else if game.openFirstStage {
+                game.openFirstStage = false
+                if let first = game.levels.first { cover = .level(first) }
+            }
         }
         // Stages and the Pedal Lab cover the map in place and fade in and out.
         .overlay {
@@ -100,6 +107,7 @@ struct HomeView: View {
                     switch cover {
                     case .level(let level): LevelFlowView(level: level)
                     case .pedals: PedalLabView()
+                    case .placement: PlacementView(onDone: { self.cover = nil })
                     }
                 }
                 .transition(.opacity)
@@ -151,6 +159,19 @@ struct HomeView: View {
     private var profile: some View {
         @Bindable var game = game
         return VStack(spacing: 12) {
+            if game.tourJustFinished {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("That's the idea.").font(.game(.headline))
+                    Text("Over 100 stages per instrument. Pick yours from the menu below, then press Play.")
+                        .font(.game(.caption, weight: .semibold))
+                    Button("Got it") { game.tourJustFinished = false }
+                        .font(.game(.footnote))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(game.theme.accent.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+            }
+            playNextButton
             HStack(spacing: 12) {
                 Mascot(color: game.theme.accent, size: 56)
                 VStack(alignment: .leading, spacing: 3) {
@@ -194,7 +215,6 @@ struct HomeView: View {
 
             streakLine
             weekLine
-            playNextButton
             if Level.isHolidaySeason {
                 Menu {
                     ForEach(Level.holiday(for: game.track)) { level in
@@ -222,8 +242,15 @@ struct HomeView: View {
             Picker("How you play", selection: $game.inputMode) {
                 Label("Touch", systemImage: "hand.tap.fill").tag(InputMode.touch)
                 Label("Mic", systemImage: "mic.fill").tag(InputMode.mic)
+                Label("Sing", systemImage: "music.mic").tag(InputMode.voice)
             }
             .pickerStyle(.segmented)
+            Text(game.inputMode == .mic ? "Mic: your real \(game.track.noun), and stages earn the mic badge."
+                 : game.inputMode == .voice ? "Sing: hum, whistle or sing each note. Chords use the touch strum bar."
+                 : "Touch: no instrument needed. Switch to Mic to earn the mic badge.")
+                .font(.game(.caption2, weight: .semibold))
+                .opacity(0.85)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .card(padding: 14)
     }
@@ -298,9 +325,10 @@ struct HomeView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 0) {
                         let stops = stops
-                        ForEach(stops.indices, id: \.self) { i in
-                            stop(stops[i], after: i > 0 ? stops[i - 1].lane : nil, swing: swing, height: height)
-                                .id(stops[i].id)
+                        // Keyed by each stop's own id, so switching instruments never animates the wrong card.
+                        ForEach(Array(stops.enumerated()), id: \.element.id) { i, stop in
+                            self.stop(stop, after: i > 0 ? stops[i - 1].lane : nil, swing: swing, height: height)
+                                .id(stop.id)
                         }
                     }
                     .padding(.trailing, 30)

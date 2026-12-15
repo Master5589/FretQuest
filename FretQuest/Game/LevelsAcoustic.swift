@@ -15,8 +15,9 @@ extension Level {
                      "An acoustic guitar needs no amp. The strings shake the wooden top, and the hollow body turns that into sound that fills a room.",
                      .notes(spots("E2 E4"))),
             ],
-            challenge: "Open-string roll call",
-            steps: pick("E2 A2 D3 G3 B3 E4")),
+            // A fingerpicked roll over all six open strings: music from the first note, and every string by name.
+            challenge: "Open-string roll",
+            steps: pick("E2 B3 G3 B3 A2 B3 G3 B3 D3 G3 B3 E4 B3 G3 D3 E2")),
 
         Level(
             title: "First Fretted Notes", symbol: "ruler.fill",

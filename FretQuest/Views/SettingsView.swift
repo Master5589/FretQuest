@@ -59,6 +59,13 @@ struct SettingsView: View {
                         Text("A simple drum beat under timed stages when you play through the mic with headphones on, so practice sounds like a band.")
                             .font(.game(.footnote, weight: .semibold))
                     }
+
+                    section("HANDS FREE") {
+                        Toggle("Spoken coach with headphones", isOn: $game.spokenCoach)
+                            .tint(game.theme.accent)
+                        Text("Says where your next note or chord is, so you can keep both hands on your instrument. It only talks through headphones, where the mic can't hear it. With VoiceOver on, VoiceOver says it instead.")
+                            .font(.game(.footnote, weight: .semibold))
+                    }
                 }
                 .font(.game(.subheadline, weight: .semibold))
                 .padding(18)

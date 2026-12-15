@@ -6,7 +6,7 @@ import Foundation
 final class LiveAmp {
     private var chain: PedalChain
     private var pedals = PedalSettings()
-    private let lock = NSLock()
+    private let lock = AudioLock()
     private var ring = [Float](repeating: 0, count: 8192)
     private var writeAt = 0
     private var readAt = 0

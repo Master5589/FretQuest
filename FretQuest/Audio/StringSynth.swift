@@ -34,7 +34,7 @@ final class StringSynth {
         var velocity: Float
     }
 
-    private let lock = NSLock()
+    private let lock = AudioLock()
     private var voices: [Voice]
     private var pending: [Pluck] = []
     private var tone = Tone.clean
@@ -118,21 +118,29 @@ final class StringSynth {
     func render(_ out: UnsafeMutablePointer<Float>, frames: Int) {
         lock.lock(); defer { lock.unlock() }
 
+        // Each note starts on its exact sample, not at the top of the buffer it falls in:
+        // a buffer is 5 to 23 ms, and snapping to it made the beat lumpy.
+        var due: [(offset: Int, pluck: Pluck)] = []
         var i = 0
         while i < pending.count {
             if pending[i].framesLeft < frames {
-                start(pending[i])
+                due.append((max(0, pending[i].framesLeft), pending[i]))
                 pending.remove(at: i)
             } else {
                 pending[i].framesLeft -= frames
                 i += 1
             }
         }
+        due.sort { $0.offset < $1.offset }
 
         for n in 0..<frames { out[n] = 0 }
-        for v in voices.indices where voices[v].framesLeft > 0 {
-            renderVoice(v, out, frames)
+        var cursor = 0
+        for event in due {
+            renderVoices(out + cursor, event.offset - cursor)
+            start(event.pluck)
+            cursor = event.offset
         }
+        renderVoices(out + cursor, frames - cursor)
 
         // The noise burst that starts a string rarely averages to exactly zero,
         // and the string loop holds on to that offset. Filter it out, as the
@@ -157,55 +165,71 @@ final class StringSynth {
             for n in 0..<frames { out[n] = tanh(out[n] * 1.2) * 0.8 }
         }
 
-        // Metronome: a short, quickly fading beep, mixed in after the amp so it stays clean.
-        var c = 0
-        while c < pendingClicks.count {
-            if pendingClicks[c].framesLeft < frames {
-                clickLevel = pendingClicks[c].accent ? 0.5 : 0.3
-                clickStep = 2 * Float.pi * (pendingClicks[c].accent ? 1760 : 1175) / sampleRate
+        // Metronome clicks and drums, mixed in after the amp so they stay clean,
+        // each starting on its exact sample.
+        let clicks = takeDue(&pendingClicks, frames: frames, offset: \.framesLeft)
+        let drums = takeDue(&pendingDrums, frames: frames, offset: \.framesLeft)
+        var nextClick = 0, nextDrum = 0
+        for n in 0..<frames {
+            while nextClick < clicks.count, clicks[nextClick].framesLeft <= n {
+                let accent = clicks[nextClick].accent
+                clickLevel = accent ? 0.5 : 0.3
+                clickStep = 2 * Float.pi * (accent ? 1760 : 1175) / sampleRate
                 clickPhase = 0
-                pendingClicks.remove(at: c)
-            } else {
-                pendingClicks[c].framesLeft -= frames
-                c += 1
+                nextClick += 1
             }
-        }
-        if clickLevel > 0.001 {
-            for n in 0..<frames {
-                out[n] += sin(clickPhase) * clickLevel
-                clickPhase += clickStep
-                clickLevel *= 0.9975
-            }
-        }
-
-        // Drums, also after the amp: a falling sine for the kick, noise for snare and hi-hat.
-        var d = 0
-        while d < pendingDrums.count {
-            if pendingDrums[d].framesLeft < frames {
-                switch pendingDrums[d].drum {
+            while nextDrum < drums.count, drums[nextDrum].framesLeft <= n {
+                switch drums[nextDrum].drum {
                 case .kick: kickLevel = 0.7; kickFrequency = 120; kickPhase = 0
                 case .snare: snareLevel = 0.35
                 case .hat: hatLevel = 0.12
                 }
-                pendingDrums.remove(at: d)
-            } else {
-                pendingDrums[d].framesLeft -= frames
-                d += 1
+                nextDrum += 1
+            }
+            if clickLevel > 0.001 {
+                out[n] += sin(clickPhase) * clickLevel
+                clickPhase += clickStep
+                clickLevel *= 0.9975
+            }
+            if kickLevel > 0.001 || snareLevel > 0.001 || hatLevel > 0.001 {
+                // A falling sine for the kick, noise for the snare and hi-hat.
+                noiseSeed = noiseSeed &* 1_664_525 &+ 1_013_904_223
+                let noise = Float(noiseSeed >> 8) / Float(1 << 24) * 2 - 1
+                out[n] += sin(kickPhase) * kickLevel
+                kickPhase += 2 * Float.pi * kickFrequency / sampleRate
+                kickFrequency = max(45, kickFrequency * 0.9993)
+                kickLevel *= 0.9993
+                out[n] += noise * snareLevel
+                snareLevel *= 0.9985
+                out[n] += (noise - lastNoise) * hatLevel   // a crude high-pass: only the fizz
+                lastNoise = noise
+                hatLevel *= 0.996
             }
         }
-        guard kickLevel > 0.001 || snareLevel > 0.001 || hatLevel > 0.001 else { return }
-        for n in 0..<frames {
-            noiseSeed = noiseSeed &* 1_664_525 &+ 1_013_904_223
-            let noise = Float(noiseSeed >> 8) / Float(1 << 24) * 2 - 1
-            out[n] += sin(kickPhase) * kickLevel
-            kickPhase += 2 * Float.pi * kickFrequency / sampleRate
-            kickFrequency = max(45, kickFrequency * 0.9993)
-            kickLevel *= 0.9993
-            out[n] += noise * snareLevel
-            snareLevel *= 0.9985
-            out[n] += (noise - lastNoise) * hatLevel   // a crude high-pass: only the fizz
-            lastNoise = noise
-            hatLevel *= 0.996
+    }
+
+    /// Removes the events that start inside this buffer and returns them in order;
+    /// counts the rest down by one buffer.
+    private func takeDue<Event>(_ events: inout [Event], frames: Int, offset: WritableKeyPath<Event, Int>) -> [Event] {
+        var due: [Event] = []
+        var i = 0
+        while i < events.count {
+            if events[i][keyPath: offset] < frames {
+                due.append(events[i])
+                events.remove(at: i)
+            } else {
+                events[i][keyPath: offset] -= frames
+                i += 1
+            }
+        }
+        return due.sorted { $0[keyPath: offset] < $1[keyPath: offset] }
+    }
+
+    /// Every ringing string, for `frames` samples starting at `out`.
+    private func renderVoices(_ out: UnsafeMutablePointer<Float>, _ frames: Int) {
+        guard frames > 0 else { return }
+        for v in voices.indices where voices[v].framesLeft > 0 {
+            renderVoice(v, out, frames)
         }
     }
 

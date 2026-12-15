@@ -54,6 +54,7 @@ struct GuitarGuideView: View {
         case parts = "Parts"
         case tune = "Tuner"
         case care = "Clean"
+        case xray = "How it hears"
         var id: String { rawValue }
     }
 
@@ -108,6 +109,9 @@ struct GuitarGuideView: View {
                         .scrollIndicators(.hidden)
                 case .care:
                     ScrollView { careTab }
+                        .scrollIndicators(.hidden)
+                case .xray:
+                    ScrollView { XRayView() }
                         .scrollIndicators(.hidden)
                 }
             }

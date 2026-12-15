@@ -136,6 +136,8 @@ struct SpeedTrainerView: View {
     }
 
     private func finished(_ run: ChallengeSession) {
+        // Looping a hard part is practice too: it counts for the streak and the daily coins.
+        if run.playedAny, game.markPracticed() != nil { PracticeReminder.schedule(for: game) }
         let clean = run.onBeatCount == run.level.steps.count
         if clean {
             cleanPasses += 1

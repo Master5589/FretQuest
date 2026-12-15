@@ -100,4 +100,19 @@ struct LevelTests {
         }
         #expect(CustomStage(title: "Uke", track: .ukulele, notes: "C4 E4 G4 A4").level != nil)
     }
+
+    /// An open string mixed with high frets must still have a cell to tap.
+    @Test func customStageShowsOpenStringsWithHighFrets() throws {
+        let level = try #require(CustomStage(title: "Mix", track: .electric, notes: "6:0 1:9").level)
+        #expect(level.startFret == 0)
+        #expect(level.fretCount >= 9)
+    }
+
+    /// A saved stage keeps the same id from one launch to the next.
+    @Test func customStageIDsAreStable() {
+        let stage = CustomStage(title: "Same", track: .bass, notes: "E1 A1")
+        #expect(stage.level?.id == stage.level?.id)
+        #expect((-1_000_000 ... -1).contains(stage.level?.id ?? 0))
+        #expect(stage.level?.id == -1 - Level.id(.bass, stage.id) % 1_000_000)
+    }
 }

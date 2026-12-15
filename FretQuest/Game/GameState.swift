@@ -49,6 +49,8 @@ final class GameState {
     var hapticBeat: Bool { didSet { UserDefaults.standard.set(hapticBeat, forKey: "hapticBeat") } }
     /// Drums under timed mic stages, when headphones keep them away from the mic.
     var backingDrums: Bool { didSet { UserDefaults.standard.set(backingDrums, forKey: "backingDrums") } }
+    /// Says each next step aloud, when headphones keep the voice away from the mic.
+    var spokenCoach: Bool { didSet { UserDefaults.standard.set(spokenCoach, forKey: "spokenCoach") } }
 
     /// How early or late your notes landed, one entry per day. See `TimingDay`.
     var timing: [String: TimingDay] { didSet { saveCodable(timing, "timing") } }
@@ -77,6 +79,11 @@ final class GameState {
     private var trainerGains: [String: Int] {
         didSet { UserDefaults.standard.set(trainerGains, forKey: "trainerGains") }
     }
+    /// The venue each course starts at after a placement check, by track (a `Tier` raw value).
+    /// Everything before it is open; from there, stages open one at a time as usual.
+    private(set) var placedTier: [String: Int] {
+        didSet { UserDefaults.standard.set(placedTier, forKey: "placedTier"); push() }
+    }
     /// Stages deleted on any device, so iCloud does not bring them back from another one.
     private var deletedStages: Set<String> {
         didSet { UserDefaults.standard.set(Array(deletedStages), forKey: "deletedStages"); push() }
@@ -90,6 +97,10 @@ final class GameState {
 
     /// Set when onboarding ends: the map opens straight into the first stage. Not saved.
     @ObservationIgnored var openFirstStage = false
+    /// Set when a player who can already play asks for the placement check. Not saved.
+    @ObservationIgnored var openPlacement = false
+    /// Set when the tour ends, so the map can say what comes next. Not saved.
+    var tourJustFinished = false
 
     @ObservationIgnored private let cloud = NSUbiquitousKeyValueStore.default
     @ObservationIgnored private var isMerging = false
@@ -115,10 +126,12 @@ final class GameState {
         capo = defaults.integer(forKey: "capo")
         hapticBeat = defaults.object(forKey: "hapticBeat") as? Bool ?? true
         backingDrums = defaults.object(forKey: "backingDrums") as? Bool ?? true
+        spokenCoach = defaults.bool(forKey: "spokenCoach")
         timing = Self.loadCodable(defaults.data(forKey: "timing")) ?? [:]
         customStages = Self.loadCodable(defaults.data(forKey: "customStages")) ?? []
         deletedStages = Set(defaults.stringArray(forKey: "deletedStages") ?? [])
         practiceDays = Set(defaults.stringArray(forKey: "practiceDays") ?? [])
+        placedTier = defaults.dictionary(forKey: "placedTier") as? [String: Int] ?? [:]
         let clears = defaults.dictionary(forKey: "firstClears") as? [String: String] ?? [:]
         firstClears = Dictionary(uniqueKeysWithValues: clears.compactMap { key, day in Int(key).map { ($0, day) } })
         trainerGains = defaults.dictionary(forKey: "trainerGains") as? [String: Int] ?? [:]
@@ -129,11 +142,14 @@ final class GameState {
         if !GuitarSkin.all.contains(where: { $0.id == skinID }) { skinID = GuitarSkin.all[0].id }
         applyTuning()
 
+        #if !SUBMISSION
+        // The Swift Student Challenge copy is judged offline, so it never syncs.
         NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
                                                object: cloud, queue: .main) { [weak self] _ in self?.pull() }
         cloud.synchronize()
         // Merge once the app is up, so the first merge's changes save like any other.
         DispatchQueue.main.async { [weak self] in self?.pull() }
+        #endif
     }
 
     var theme: Theme { Theme.all.first { $0.id == themeID } ?? Theme.all[0] }
@@ -219,13 +235,23 @@ final class GameState {
     var levels: [Level] { Level.all(for: track) }
 
     /// The first stage of this course that has no stars yet.
-    var nextLevel: Level? { levels.first { (stars[$0.id] ?? 0) == 0 } }
+    var nextLevel: Level? { levels.first { (stars[$0.id] ?? 0) == 0 && $0.tier.rawValue >= startTier.rawValue } }
 
     /// Stages open in order: each one once the stage before it has at least one star,
     /// played either way. Your own stages are always open.
     func isUnlocked(_ level: Level) -> Bool {
+        if level.tier.rawValue < startTier.rawValue { return true }
+        if level.tier == startTier, level.id == levels.first(where: { $0.tier == startTier })?.id { return true }
         guard let previous = level.previous else { return true }
         return (stars[previous.id] ?? 0) > 0
+    }
+
+    /// Where this course starts: the first venue, or wherever the placement check put you.
+    var startTier: Tier { Tier(rawValue: placedTier[track.rawValue] ?? 0) ?? .easy }
+
+    /// After a placement check: start this course at `tier`. Never moves you back.
+    func place(at tier: Tier) {
+        placedTier[track.rawValue] = max(placedTier[track.rawValue] ?? 0, tier.rawValue)
     }
 
     /// True once a stage has been cleared on a real instrument, not just the touch fretboard.
@@ -365,6 +391,9 @@ final class GameState {
 
     /// Sends progress to iCloud. Safe to call often: the store batches its uploads.
     private func push() {
+        #if SUBMISSION
+        return
+        #endif
         guard !isMerging else { return }
         cloud.set(Dictionary(uniqueKeysWithValues: stars.map { (String($0.key), $0.value) }), forKey: "stars")
         cloud.set(Dictionary(uniqueKeysWithValues: micStars.map { (String($0.key), $0.value) }), forKey: "micStars")
@@ -378,6 +407,7 @@ final class GameState {
         cloud.set(Array(practiceDays), forKey: "practiceDays")
         cloud.set(trainerGoals.map { Int64($0) }, forKey: "trainerGoals")
         cloud.set(pricesPaid, forKey: "pricesPaid")
+        cloud.set(placedTier, forKey: "placedTier")
     }
 
     /// Merges what another device saved. Nothing is ever lost: the best stars win,
@@ -414,6 +444,8 @@ final class GameState {
         // The higher price wins, so a merge can never hand out coins.
         let paid = pricesPaid.merging(cloud.dictionary(forKey: "pricesPaid") as? [String: Int] ?? [:], uniquingKeysWith: max)
         if paid != pricesPaid { pricesPaid = paid }
+        let placed = placedTier.merging(cloud.dictionary(forKey: "placedTier") as? [String: Int] ?? [:], uniquingKeysWith: max)
+        if placed != placedTier { placedTier = placed }
         let deleted = deletedStages.union(cloud.array(forKey: "deletedStages") as? [String] ?? [])
         if deleted != deletedStages { deletedStages = deleted }
         let remoteStages: [CustomStage] = Self.loadCodable(cloud.data(forKey: "customStages")) ?? []

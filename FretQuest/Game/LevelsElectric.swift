@@ -15,8 +15,9 @@ extension Level {
                      "An electric guitar is quiet on its own. Magnets under the strings, called pickups, turn each vibration into a signal for the amp.",
                      .notes(spots("E2 E4"))),
             ],
-            challenge: "Open-string roll call",
-            steps: pick("E2 A2 D3 G3 B3 E4")),
+            // A riff from the first note, not a roll call: it still visits all six strings by name.
+            challenge: "Open-string riff",
+            steps: pick("E2 E2 A2 E2 D3 E2 A2 E2 G3 B3 E4 B3 G3 D3 A2 E2")),
 
         Level(
             title: "Frets & Half Steps", symbol: "ruler.fill",

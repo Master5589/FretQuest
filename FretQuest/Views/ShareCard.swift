@@ -58,7 +58,7 @@ struct ShareCard: View {
                         .multilineTextAlignment(.center)
                         .opacity(0.9)
                 }
-                Text("Free on the App Store · No sign-up")
+                Text(Self.footer)
                     .font(.system(size: 13, weight: .heavy, design: .rounded))
                     .foregroundStyle(theme.accent)
             }
@@ -67,6 +67,13 @@ struct ShareCard: View {
         .foregroundStyle(.white)
         .frame(width: 360, height: 360)
     }
+
+    /// The line at the bottom. The challenge copy just says the name: the app isn't on the store yet.
+    #if SUBMISSION
+    static let footer = "FretQuest"
+    #else
+    static let footer = "Free on the App Store · No sign-up"
+    #endif
 
     /// Draws the card at three times its size for a sharp image.
     @MainActor

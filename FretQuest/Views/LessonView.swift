@@ -26,10 +26,10 @@ struct LevelFlowView: View {
                     // A timed stage only counts once enough of it lands on the beat.
                     let xpBefore = game.xp, wasMaster = game.isMaster
                     coinsEarned = session.passed
-                        ? game.record(level: level, stars: session.stars, mode: session.usesMic ? .mic : .touch) : 0
+                        ? game.record(level: level, stars: session.stars, mode: session.onRealInstrument ? .mic : .touch) : 0
                     // A screen tap and a plucked string reach the app with different delays,
                     // so the timing report only uses real-instrument runs.
-                    if session.usesMic { game.recordTiming(session.offsets) }
+                    if session.onRealInstrument { game.recordTiming(session.offsets) }
                     xpEarned = game.xp - xpBefore
                     becameMaster = !wasMaster && game.isMaster
                     // A stage counts as practice once you play something, passed or not.

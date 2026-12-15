@@ -18,6 +18,8 @@ final class AudioEngine {
     let synth = StringSynth(sampleRate: 44_100)
 
     private(set) var micStatus = MicStatus.off
+    /// True when the sound could not start (another app holding the audio, say). Stages say so.
+    private(set) var soundFailed = false
     private(set) var lastFrame = AnalysisFrame()
 
     /// Called on the main thread for every slice of microphone audio.
@@ -31,8 +33,14 @@ final class AudioEngine {
     /// True from `startMic` until `stopMic`, even while an interruption has the mic stopped.
     @ObservationIgnored private var wantsMic = false
 
+    /// The X-ray screen turns this on to see YIN's working. Off in normal play.
+    @ObservationIgnored var showsWorking = false {
+        didSet { detector?.showsWorking = showsWorking }
+    }
+    @ObservationIgnored private var detector: PitchDetector?
+
     /// Notes the analysis should check closely, set from the main thread, read on the audio thread.
-    @ObservationIgnored private let watchLock = NSLock()
+    @ObservationIgnored private let watchLock = AudioLock()
     @ObservationIgnored private var watched: Set<Int> = []
 
     /// The practice amp: your own instrument, through the pedals, into your headphones.
@@ -60,7 +68,7 @@ final class AudioEngine {
         }
         // Pulling out the headphones would turn the practice amp into a feedback howl.
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, ampOn, !headphonesConnected else { return }
+            guard let self, ampOn, !soundCantReachInput else { return }
             stopAmp()
         }
         // A phone call or alarm stops both engines; pick up again when it is over.
@@ -94,8 +102,10 @@ final class AudioEngine {
                     isWired = true
                 }
                 try output.start()
+                soundFailed = false
             } catch {
-                print("Audio could not start: \(error)")
+                // Shown on screen, so a dead audio engine never fails silently.
+                soundFailed = true
             }
         }
         if wantsMic, !input.isRunning { listen() }
@@ -150,6 +160,8 @@ final class AudioEngine {
 
         // Down to a little below the lowest open string of whatever is being played: a bass reaches 41 Hz.
         let detector = PitchDetector(sampleRate: Float(format.sampleRate), lowestMidi: (Tuning.open.min() ?? 40) - 2)
+        detector.showsWorking = showsWorking
+        self.detector = detector
         node.removeTap(onBus: 0)
         node.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
             guard let samples = buffer.floatChannelData?[0] else { return }
@@ -213,9 +225,15 @@ final class AudioEngine {
     }
 
     /// True when sound goes to headphones or earbuds, so the microphone cannot hear it.
-    var headphonesConnected: Bool {
-        let private_: [AVAudioSession.Port] = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
-        return AVAudioSession.sharedInstance().currentRoute.outputs.contains { private_.contains($0.portType) }
+    /// True when what the app plays cannot reach what it listens to: sound goes to headphones,
+    /// or the instrument comes in by cable through an iRig or a USB audio interface, which
+    /// cannot hear the speaker at all. Then clicks, drums and the practice amp are safe.
+    var soundCantReachInput: Bool {
+        let route = AVAudioSession.sharedInstance().currentRoute
+        let privateOut: [AVAudioSession.Port] = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
+        let cableIn: [AVAudioSession.Port] = [.usbAudio, .lineIn]
+        return route.outputs.contains { privateOut.contains($0.portType) }
+            || route.inputs.contains { cableIn.contains($0.portType) }
     }
 
     private func watchedNotes() -> Set<Int> {
@@ -234,7 +252,7 @@ final class AudioEngine {
     /// Refuses without headphones: through the speaker the mic would hear itself and howl.
     @MainActor
     func startAmp(_ pedals: PedalSettings) async -> AmpProblem? {
-        guard headphonesConnected else { return .needsHeadphones }
+        guard soundCantReachInput else { return .needsHeadphones }
         await startMic()
         guard micStatus == .listening else { return .noMicrophone }
         amp.setPedals(pedals)

@@ -4,6 +4,7 @@ import Observation
 enum InputMode: String {
     case touch   // play the on-screen fretboard
     case mic     // play a real guitar, checked through the microphone
+    case voice   // hum, whistle or sing each note into the microphone; chords use the touch strum bar
 }
 
 /// How a step turned out in a stage that is played to a beat.
@@ -53,6 +54,12 @@ final class ChallengeSession {
     @ObservationIgnored var micPausedUntil = 0.0
     /// Listening through the microphone needs a little more slack than a tap on glass.
     @ObservationIgnored var usesMic = false
+    /// Singing instead of playing: a note counts when its name matches, in any octave.
+    @ObservationIgnored var sings = false
+    /// Played on a real instrument through the mic: what earns the mic badge and counts for timing.
+    var onRealInstrument: Bool { usesMic && !sings }
+    /// Singing the same note twice in a row needs a break (a breath, or another pitch) in between.
+    @ObservationIgnored private var voiceNeedsBreak = false
 
     // How many analysis frames in a row agreed (about 45 ms each).
     @ObservationIgnored private var rightStreak = 0
@@ -66,10 +73,7 @@ final class ChallengeSession {
     // When a step shares a note with an earlier one (the same note twice, say),
     // the old sound could pass for the new one. So wait for a new pluck.
     @ObservationIgnored private var needsAttack = false
-    @ObservationIgnored private var quietest = Float.infinity
-    @ObservationIgnored private var dullest = Float.infinity
-    @ObservationIgnored private var faintest = Float.infinity
-    @ObservationIgnored private var steadiest = Float.infinity
+    @ObservationIgnored private var attack = AttackDetector()
     @ObservationIgnored private var settling = 0
     /// True when the wait for a new pluck is because older sound shares a note with this step.
     @ObservationIgnored private var oldSoundShared = false
@@ -182,6 +186,7 @@ final class ChallengeSession {
 
     func hear(_ frame: AnalysisFrame) {
         guard let current, frame.time >= micPausedUntil else { return }
+        if sings { return hearVoice(frame) }
         guard frame.level > PitchDetector.silenceLevel else {
             rightStreak = 0; wrongStreak = 0; countedWrongNote = -1
             needsAttack = false
@@ -207,34 +212,17 @@ final class ChallengeSession {
             if alreadySounding {
                 staleChecks = 0
                 needsAttack = true
-                quietest = .infinity; dullest = .infinity; faintest = .infinity; steadiest = .infinity
+                attack.reset()
             }
         }
 
         if needsAttack {
-            // A new pluck shows up in at least one of four ways.
-            // 1. The sound gets louder.
-            let louder = frame.level > quietest * 1.15
-            // 2. It gets brighter while also getting a little louder (an overdriven
-            //    amp hides most of the change in loudness). The loudness part
-            //    matters: a fading note slowly brightens as room noise takes
-            //    over, and that drift alone is not a pluck.
-            let brighter = frame.brightness > dullest * 1.25 && frame.level > quietest * 1.06
-            // 3. The part of the sound that matches the target note gets louder.
-            let targetPower = frame.level * frame.level * max(0, 1 - mismatch)
-            let targetLouder = targetPower > max(faintest * 1.5, 1e-7)
-            // 4. The steady repeating pattern of a ringing string is broken for a moment.
+            // A new pluck shows up in at least one of four ways; see `AttackDetector`.
             var probe = mismatch
             if case .chord(let chord) = current, let lowest = chord.positions.first {
                 probe = frame.mismatch(forMidi: lowest.midi)
             }
-            let disturbed = probe > steadiest + 0.25
-
-            quietest = min(quietest, frame.level)
-            dullest = min(dullest, frame.brightness)
-            faintest = min(faintest, targetPower)
-            steadiest = min(steadiest, probe)
-            guard louder || brighter || targetLouder || disturbed else { return }
+            guard !attack.check(frame, mismatch: mismatch, probe: probe).isEmpty else { return }
             needsAttack = false
             if repeatStrum {
                 // Same chord again: the new strum itself is the step. Judging the chord would
@@ -294,6 +282,28 @@ final class ChallengeSession {
         level.chords + Chord.lookAlikes(strings: chord.frets.count).filter { $0.pitchClasses != chord.pitchClasses }
     }
 
+    /// Sing mode: one clear pitch, so compare its note name with the target's, ignoring the
+    /// octave, within about 40 cents. Chord steps are left to the touch strum bar.
+    private func hearVoice(_ frame: AnalysisFrame) {
+        guard case .note(let target) = current else { return }
+        guard frame.level > PitchDetector.silenceLevel, let midi = frame.midi else {
+            rightStreak = 0
+            voiceNeedsBreak = false
+            return
+        }
+        let off = (midi - Float(target.midi)).truncatingRemainder(dividingBy: 12)
+        let cents = (off > 6 ? off - 12 : off < -6 ? off + 12 : off) * 100
+        guard abs(cents) <= 40 else {
+            rightStreak = 0
+            voiceNeedsBreak = false
+            return
+        }
+        guard !voiceNeedsBreak else { return }
+        if rightStreak == 0 { firstHeard = frame.time }
+        rightStreak += 1
+        if rightStreak >= 3 { heardCurrentStep(at: firstHeard - 0.05) }
+    }
+
     /// Roughly how long after a pluck the detector first recognises a note:
     /// it needs about a dozen cycles of the note plus a short slice of audio.
     static func noteDelay(_ midi: Int) -> Double {
@@ -316,7 +326,7 @@ final class ChallengeSession {
             // Wait for a fresh pluck before listening for it again.
             rightStreak = 0
             needsAttack = true
-            quietest = .infinity; dullest = .infinity; faintest = .infinity; steadiest = .infinity
+            attack.reset()
         }
     }
 
@@ -368,9 +378,11 @@ final class ChallengeSession {
             repeatStrum = false
         }
         needsAttack = oldSoundCouldPass(from: finished, to: current)
+        // Singing the same note name again: wait for a breath or a change of pitch first.
+        voiceNeedsBreak = sings && wasPlayed && finished.map { !$0.pitchClasses.isDisjoint(with: current?.pitchClasses ?? []) } == true
         oldSoundShared = needsAttack
         staleChecks = wasPlayed ? 0 : 2
-        quietest = .infinity; dullest = .infinity; faintest = .infinity; steadiest = .infinity
+        attack.reset()
         settling = 0
     }
 

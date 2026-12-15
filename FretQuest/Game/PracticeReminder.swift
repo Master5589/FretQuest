@@ -27,8 +27,10 @@ enum PracticeReminder {
 
             let content = UNMutableNotificationContent()
             content.title = "Time to play"
-            // Only mention the streak on the one day it can still be saved.
-            let streakAlive = game.lastPracticeDay.flatMap { calendar.dateComponents([.day], from: $0, to: day).day } == 1
+            // Mention the streak on the days it can still be saved: the day after you last played,
+            // and one more day for each streak freeze you have.
+            let daysSince = game.lastPracticeDay.flatMap { calendar.dateComponents([.day], from: calendar.startOfDay(for: $0), to: day).day }
+            let streakAlive = game.streak > 0 && daysSince.map { (1...(1 + game.streakFreezes)).contains($0) } == true
             // A named next step is easier to start than "practise".
             let next = game.nextLevel.map { "Stage \($0.number): \($0.title) is waiting." }
             content.body = streakAlive
