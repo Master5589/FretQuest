@@ -191,8 +191,7 @@ extension Level {
                   "C D E, D E F, E F G… Groups build speed and control.", root: "C4", Pattern.major, shape: .threes),
         ]
         all += runs.compactMap { $0 }
-        all += [Song.scarborough, .goodKing, .christmasTree, .weWish, .godRest, .oCome,
-                .firstNoel, .hark, .surprise, .lullaby, .goingHome, .morningMood].flatMap(songStages)
+        all += ([Song.scarborough] + Song.campfire + [.surprise, .lullaby, .goingHome, .morningMood]).flatMap(songStages)
         return all
     }
 
@@ -342,8 +341,8 @@ extension Level {
         let medleys: [Level?] = [
             bossStage("Campfire Medley", "Clementine, My Bonnie and Camptown Races, one after another with no break.",
                       [.clementine, .bonnie, .camptown]),
-            bossStage("Holiday Medley", "Good King Wenceslas, O Christmas Tree and We Wish You a Merry Christmas, back to back.",
-                      [.goodKing, .christmasTree, .weWish]),
+            bossStage("Campfire Classics", "When the Saints, Oh! Susanna and Kumbaya, back to back without a break.",
+                      [.saints, .susanna, .kumbaya]),
         ]
         return songs + medleys.compactMap { $0 }
     }

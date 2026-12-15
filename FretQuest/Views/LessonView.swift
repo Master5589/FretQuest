@@ -180,7 +180,8 @@ struct LessonView: View {
     }
 
     private var stageName: some View {
-        Text(level.isCustom ? "\(level.track.title) · Your own stage"
+        Text(level.isHoliday ? "\(level.track.title) · Holiday bonus"
+             : level.isCustom ? "\(level.track.title) · Your own stage"
                             : "\(level.track.title) · \(level.tier.title(for: level.track)) · Stage \(level.number)")
             .font(.game(.subheadline))
     }
@@ -195,6 +196,14 @@ struct LessonView: View {
             Text(card.text)
                 .font(.game(.body, weight: .medium))
                 .fixedSize(horizontal: false, vertical: true)
+            if let bpm = level.bpm {
+                // Say up front if the mic plays this stage slower than the touch strum bar does.
+                Label(level.micTempoLimit.map { "\(bpm) BPM on the touch strum bar, \($0) BPM through the mic: the fastest it can check every chord change." }
+                      ?? "\(bpm) BPM, on the touch fretboard and through the mic.",
+                      systemImage: "metronome.fill")
+                    .font(.game(.footnote, weight: .semibold))
+                    .opacity(0.85)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

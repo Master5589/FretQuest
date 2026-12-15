@@ -6,7 +6,7 @@ What sets FretQuest apart, in this order: it **listens to a real guitar, ukulele
 - No sign-up. The only network use is optional iCloud sync of progress (stars, purchases, streak, your own stages) through Apple's key-value storage, with the Apple ID already on the phone. Everything plays with no connection.
 - The mic audio is analysed on the device and never saved or sent.
 - The mic checks every note and every chord, and when it lands. It does not check which way you strum, so say "checks every note", never "checks your strumming".
-- Stage counts: electric 125, acoustic 126, ukulele 123, bass 101. Say "over 100 stages for each instrument", not "200": the courses were cut to real stages with no repeats.
+- Stage counts: electric 126, acoustic 126, ukulele 123, bass 101 (plus holiday bonus stages from December 1 to January 6). Say "over 100 stages for each instrument", not "200": the courses were cut to real stages with no repeats.
 
 Say "no sign-up" and "plays offline", not "no account" or "no network": with iCloud sync, those two would no longer be exactly true.
 

@@ -85,6 +85,56 @@ extension Song {
         about: "An English ballad hundreds of years old. The B natural near the end of the line gives it its haunting, ancient sound.",
         notes: "D3 D3 A3 A3 E3 F3 E3 D3 A3 C4 D4 C4 A3 B3 G3 A3")
 
+    // MARK: Campfire songs (all traditional, or published before 1900)
+
+    static let saints = Song(
+        title: "When the Saints", symbol: "figure.walk.motion", name: "When the Saints Go Marching In",
+        skill: "Four notes that climb, then a tune that walks home.",
+        about: "A spiritual that New Orleans brass bands turned into a march. Each line climbs C, E, F, G before stepping back down.",
+        notes: "C4 E4 F4 G4 C4 E4 F4 G4 C4 E4 F4 G4 E4 C4 E4 D4 E4 E4 D4 C4 C4 E4 G4 G4 F4 E4 F4 G4 E4 C4 D4 C4")
+
+    static let susanna = Song(
+        title: "Oh! Susanna", symbol: "music.note.house.fill", name: "Oh! Susanna",
+        skill: "A bouncy tune that climbs to G and A, then falls home.",
+        about: "Stephen Foster's song from 1848, sung by gold miners heading west. The banjo tune everyone knows.",
+        notes: "C4 D4 E4 G4 G4 A4 G4 E4 C4 D4 E4 E4 D4 C4 D4 C4 D4 E4 G4 G4 A4 G4 E4 C4 D4 E4 E4 D4 D4 C4")
+
+    static let michael = Song(
+        title: "Michael, Row the Boat", symbol: "sailboat.fill", name: "Michael, Row the Boat Ashore",
+        skill: "A call and answer: the tune asks, then replies.",
+        about: "A spiritual first written down in the 1860s by teachers on the Sea Islands of South Carolina.",
+        notes: "C4 E4 G4 E4 G4 A4 G4 E4 G4 A4 G4 E4 G4 G4 E4 F4 E4 D4 C4 D4 E4 D4 C4")
+
+    static let kumbaya = Song(
+        title: "Kumbaya", symbol: "flame.fill", name: "Kumbaya",
+        skill: "Long held notes: let each one ring before the next.",
+        about: "A spiritual from the 1920s Gullah tradition, and the most-sung campfire song there is. Slow, and full of space.",
+        notes: "C4 E4 G4 G4 G4 A4 A4 G4 C4 E4 G4 G4 G4 F4 F4 E4 C4 E4 G4 G4 G4 A4 A4 G4 F4 E4 D4 D4 C4")
+
+    static let skipToMyLou = Song(
+        title: "Skip to My Lou", symbol: "figure.run", name: "Skip to My Lou",
+        skill: "The same shape played on three chords: C, then G7, then C.",
+        about: "An American party game from the 1840s. Each line repeats one shape a step lower, then the last line steps home.",
+        notes: "E4 E4 C4 C4 E4 E4 G4 D4 D4 B3 B3 D4 D4 F4 E4 E4 C4 C4 E4 E4 G4 D4 E4 F4 E4 D4 C4")
+
+    static let amazingGrace = Song(
+        title: "Amazing Grace", symbol: "sunrise.fill", name: "Amazing Grace",
+        skill: "A slow waltz in G that reaches up to high D.",
+        about: "Words from 1779, sung to the tune \u{201C}New Britain\u{201D} since 1835. Three beats to a bar; let the long notes ring.",
+        notes: "D4 G4 B4 G4 B4 A4 G4 E4 D4 D4 G4 B4 G4 B4 A4 D5 B4 D5 B4 D5 B4 G4 D4 E4 G4 G4 E4 D4 D4 G4 B4 G4 B4 A4 G4",
+        beats: [1, 2, 0.5, 0.5, 2, 1, 2, 1, 2, 1, 2, 0.5, 0.5, 2, 1, 5, 1, 1.5, 0.5, 0.5, 0.5, 2, 1, 1.5, 0.5, 0.5, 0.5, 2, 1, 2, 0.5, 0.5, 2, 1, 3])
+
+    static let yankeeDoodle = Song(
+        title: "Yankee Doodle", symbol: "flag.fill", name: "Yankee Doodle",
+        skill: "Quick, even steps around C.",
+        about: "A marching tune from the 1700s. Every note is a neighbour of the last, so it is all about keeping time.",
+        notes: "C4 C4 D4 E4 C4 E4 D4 C4 C4 D4 E4 C4 B3 C4 C4 D4 E4 F4 E4 D4 C4 B3 G3 A3 B3 C4 C4")
+
+    /// Folk and campfire songs for the main path of the ukulele and bass courses.
+    static let campfire: [Song] = [.saints, .susanna, .michael, .kumbaya, .skipToMyLou, .amazingGrace, .yankeeDoodle]
+    /// Christmas songs: shown only in the holiday season, as bonus stages.
+    static let carols: [Song] = [.goodKing, .christmasTree, .weWish, .godRest, .oCome, .firstNoel, .hark]
+
     // MARK: Carols
 
     static let goodKing = Song(

@@ -108,6 +108,9 @@ final class AudioEngine {
         let session = AVAudioSession.sharedInstance()
         if wantsMic {
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+            // iOS mutes haptics while an app records unless it opts in. Without this, the
+            // "feel the beat" tap would go silent in exactly the mic stages it exists for.
+            try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         } else {
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         }

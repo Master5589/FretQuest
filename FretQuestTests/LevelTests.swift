@@ -47,15 +47,35 @@ struct LevelTests {
         }
     }
 
-    /// The finale must not drop back to beginner tempos: the encore starts at least as fast as the hard tier ends.
+    /// The finale must not drop back to beginner tempos, through the mic as well as on glass.
     @Test(arguments: Track.allCases)
     func encoreIsTheHardest(_ track: Track) {
         let levels = Tuning.using(track.instrument) { Level.all(for: track) }
-        let hardTop = levels.filter { $0.tier == .hard }.compactMap(\.bpm).max() ?? 0
-        let encoreLow = levels.filter { $0.tier == .encore }.compactMap(\.bpm).min() ?? 0
-        let slowestStrum = levels.filter { $0.tier == .encore && $0.strokes != nil }.compactMap(\.bpm).min()
-        #expect(slowestStrum.map { $0 >= 88 } ?? true, "finale strums should be fast")
-        #expect(encoreLow >= 30 && hardTop > 0)
+        let strums = levels.filter { $0.tier == .encore && $0.strokes != nil }
+        #expect(strums.allSatisfy { ($0.bpm ?? 0) >= 88 }, "finale strums should be fast on the touch strum bar")
+        let fastOnMic = strums.filter { ($0.micTempoLimit ?? $0.bpm ?? 0) >= 88 }.count
+        #expect(strums.isEmpty || fastOnMic * 3 >= strums.count * 2,
+                "at least two thirds of finale strums should be fast through the mic too: \(fastOnMic) of \(strums.count)")
+        #expect(!levels.filter { $0.tier == .encore }.isEmpty)
+    }
+
+    /// Stars are saved by stage id. Once a stage ships, its id must never change, or players'
+    /// stars, mic badges and unlocks slide onto the wrong stages.
+    @Test(arguments: Track.allCases)
+    func shippedStagesKeepTheirIDs(_ track: Track) {
+        let levels = Tuning.using(track.instrument) { Level.all(for: track) }
+        let ids = Set(levels.map(\.id))
+        for title in ShippedStages.titles[track] ?? [] {
+            #expect(ids.contains(Level.id(track, title)), "\(track) stage \"\(title)\" was renamed or removed")
+        }
+        #expect(levels.allSatisfy { $0.id == Level.id(track, $0.title) }, "an id must come from the title, not the position")
+    }
+
+    /// No two stages anywhere may share an id, or one would inherit the other's stars.
+    @Test func stageIDsAreUniqueAcrossCourses() {
+        let all = Track.allCases.flatMap { track in Tuning.using(track.instrument) { Level.all(for: track) } }
+        #expect(Set(all.map(\.id)).count == all.count)
+        #expect(all.allSatisfy { $0.id > 0 } && Level.holiday(for: .ukulele).allSatisfy { $0.id < 0 })
     }
 
     @Test func customStageCodesRoundTrip() throws {

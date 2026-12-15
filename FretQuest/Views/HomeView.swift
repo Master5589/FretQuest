@@ -193,7 +193,21 @@ struct HomeView: View {
             }
 
             streakLine
+            weekLine
             playNextButton
+            if Level.isHolidaySeason {
+                Menu {
+                    ForEach(Level.holiday(for: game.track)) { level in
+                        Button(level.title) { cover = .level(level) }
+                    }
+                } label: {
+                    Label("Holiday stages", systemImage: "snowflake")
+                        .font(.game(.footnote))
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(.white.opacity(0.15), in: Capsule())
+                }
+                .accessibilityHint("Christmas songs, just for the season. They don't count toward stars.")
+            }
 
             Picker("Instrument", selection: $game.track) {
                 ForEach(Track.allCases) { track in
@@ -232,6 +246,20 @@ struct HomeView: View {
             }
             .buttonStyle(ArcadeButtonStyle(color: game.theme.accent))
             .accessibilityLabel("Play stage \(next.number), \(next.title)")
+        }
+    }
+
+    /// Progress that is hard to feel day to day, added up for the week.
+    @ViewBuilder
+    private var weekLine: some View {
+        let week = game.weekRecap
+        if week.stages > 0 || week.bpm > 0 || week.tightest != nil {
+            let parts = [week.stages > 0 ? "\(week.stages) new \(week.stages == 1 ? "stage" : "stages")" : nil,
+                         week.bpm > 0 ? "+\(week.bpm) BPM" : nil,
+                         week.tightest.map { "\($0) ms from the beat" }].compactMap { $0 }
+            Label("This week: " + parts.joined(separator: " · "), systemImage: "chart.line.uptrend.xyaxis")
+                .font(.game(.caption, weight: .semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

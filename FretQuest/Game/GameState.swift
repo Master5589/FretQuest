@@ -54,6 +54,29 @@ final class GameState {
     var timing: [String: TimingDay] { didSet { saveCodable(timing, "timing") } }
     /// Stages you wrote yourself or were sent as a code.
     var customStages: [CustomStage] { didSet { saveCodable(customStages, "customStages"); push() } }
+    /// Days you played at least one note, as "2026-12-14". Each pays `coinsPerDay`, so a player
+    /// who sticks to one instrument can still fill the shop over time. A set merges safely across devices.
+    private var practiceDays: Set<String> {
+        didSet { UserDefaults.standard.set(Array(practiceDays), forKey: "practiceDays"); push() }
+    }
+    /// Stages whose full tempo you reached cleanly in the speed trainer. Each pays `coinsPerTrainerGoal` once.
+    private(set) var trainerGoals: Set<Int> {
+        didSet { UserDefaults.standard.set(Array(trainerGoals), forKey: "trainerGoals"); push() }
+    }
+    /// What you paid for each background and skin, so changing a price later never refunds or charges anyone.
+    private var pricesPaid: [String: Int] {
+        didSet { UserDefaults.standard.set(pricesPaid, forKey: "pricesPaid"); push() }
+    }
+    /// The day each stage was first cleared, for the weekly recap. Stays on this device.
+    private var firstClears: [Int: String] {
+        didSet {
+            UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: firstClears.map { (String($0.key), $0.value) }), forKey: "firstClears")
+        }
+    }
+    /// Tempo gained in the speed trainer each day, in BPM, for the weekly recap. Stays on this device.
+    private var trainerGains: [String: Int] {
+        didSet { UserDefaults.standard.set(trainerGains, forKey: "trainerGains") }
+    }
     /// Stages deleted on any device, so iCloud does not bring them back from another one.
     private var deletedStages: Set<String> {
         didSet { UserDefaults.standard.set(Array(deletedStages), forKey: "deletedStages"); push() }
@@ -62,6 +85,8 @@ final class GameState {
     /// Coins are earned with each new star. Clearing a stage pays `coinsPerStar` for every
     /// star you did not already have on it, so replaying only pays when you beat your best.
     static let coinsPerStar = 5
+    static let coinsPerDay = 15
+    static let coinsPerTrainerGoal = 20
 
     /// Set when onboarding ends: the map opens straight into the first stage. Not saved.
     @ObservationIgnored var openFirstStage = false
@@ -93,6 +118,12 @@ final class GameState {
         timing = Self.loadCodable(defaults.data(forKey: "timing")) ?? [:]
         customStages = Self.loadCodable(defaults.data(forKey: "customStages")) ?? []
         deletedStages = Set(defaults.stringArray(forKey: "deletedStages") ?? [])
+        practiceDays = Set(defaults.stringArray(forKey: "practiceDays") ?? [])
+        let clears = defaults.dictionary(forKey: "firstClears") as? [String: String] ?? [:]
+        firstClears = Dictionary(uniqueKeysWithValues: clears.compactMap { key, day in Int(key).map { ($0, day) } })
+        trainerGains = defaults.dictionary(forKey: "trainerGains") as? [String: Int] ?? [:]
+        trainerGoals = Set((defaults.array(forKey: "trainerGoals") as? [Int]) ?? [])
+        pricesPaid = defaults.dictionary(forKey: "pricesPaid") as? [String: Int] ?? [:]
         // Anything bought on the old price list that is no longer in the shop drops out.
         if !Theme.all.contains(where: { $0.id == themeID }) { themeID = Theme.all[0].id }
         if !GuitarSkin.all.contains(where: { $0.id == skinID }) { skinID = GuitarSkin.all[0].id }
@@ -116,18 +147,51 @@ final class GameState {
     func record(level: Level, stars earned: Int, mode: InputMode) -> Int {
         guard !level.isCustom else { return 0 }
         let best = stars[level.id] ?? 0
+        if best == 0, earned > 0 { firstClears[level.id] = TimingDay.key(for: .now) }
         stars[level.id] = max(best, earned)
         if mode == .mic { micStars[level.id] = max(micStars[level.id] ?? 0, earned) }
         return max(0, earned - best) * Self.coinsPerStar
     }
 
-    /// Coins are worked out from the stars you hold and what you have bought, so
+    /// Coins are worked out from what you have earned and what you have bought, so
     /// two devices that sync through iCloud always agree on the balance.
     var coins: Int { max(0, earnedCoins - spentCoins) }
-    var earnedCoins: Int { stars.values.reduce(0, +) * Self.coinsPerStar }
+    var earnedCoins: Int {
+        // Only stars on stages that exist count: stars left over from test builds,
+        // or from a stage that was removed, never pay out.
+        let current = Self.stageIDs
+        let starCoins = stars.filter { current.contains($0.key) }.values.reduce(0, +) * Self.coinsPerStar
+        return starCoins + practiceDays.count * Self.coinsPerDay + trainerGoals.count * Self.coinsPerTrainerGoal
+    }
     private var spentCoins: Int {
-        Theme.all.filter { ownedThemes.contains($0.id) }.map(\.price).reduce(0, +)
-            + GuitarSkin.all.filter { ownedSkins.contains($0.id) }.map(\.price).reduce(0, +)
+        let owned = Theme.all.filter { ownedThemes.contains($0.id) }.map { ($0.id, $0.price) }
+            + GuitarSkin.all.filter { ownedSkins.contains($0.id) }.map { ($0.id, $0.price) }
+        return owned.map { pricesPaid[$0.0] ?? $0.1 }.reduce(0, +)
+    }
+
+    /// Every stage id in every course, worked out once.
+    static let stageIDs: Set<Int> = Set(Track.allCases.flatMap { Level.all(for: $0).map(\.id) })
+
+    /// A clean pass in the speed trainer moved the tempo up.
+    func addTrainerGain(_ bpm: Int) {
+        trainerGains[TimingDay.key(for: .now), default: 0] += bpm
+    }
+
+    /// The last seven days: new stages cleared, tempo gained in the speed trainer,
+    /// and the tightest day's timing (average distance from the beat, mic runs only).
+    var weekRecap: (stages: Int, bpm: Int, tightest: Int?) {
+        let days = Set(timingWeek.map { TimingDay.key(for: $0.day) })
+        let stages = firstClears.values.filter(days.contains).count
+        let bpm = trainerGains.filter { days.contains($0.key) }.values.reduce(0, +)
+        let tightest = timingWeek.compactMap { $0.record?.spreadMilliseconds }.min()
+        return (stages, bpm, tightest)
+    }
+
+    /// The speed trainer reached a stage's full tempo cleanly. Returns the coins it paid: only the first time.
+    func reachTrainerGoal(_ level: Level) -> Int {
+        guard !level.isCustom, !trainerGoals.contains(level.id) else { return 0 }
+        trainerGoals.insert(level.id)
+        return Self.coinsPerTrainerGoal
     }
 
     func owns(_ theme: Theme) -> Bool { ownedThemes.contains(theme.id) }
@@ -136,6 +200,7 @@ final class GameState {
     /// Spends coins on a guitar skin and switches to it. Returns false if you cannot afford it.
     func buy(_ skin: GuitarSkin) -> Bool {
         guard !owns(skin), coins >= skin.price else { return false }
+        pricesPaid[skin.id] = skin.price
         ownedSkins.insert(skin.id)
         skinID = skin.id
         return true
@@ -144,6 +209,7 @@ final class GameState {
     /// Spends coins on a background and switches to it. Returns false if you cannot afford it.
     func buy(_ theme: Theme) -> Bool {
         guard !owns(theme), coins >= theme.price else { return false }
+        pricesPaid[theme.id] = theme.price
         ownedThemes.insert(theme.id)
         themeID = theme.id
         return true
@@ -227,6 +293,7 @@ final class GameState {
         streakFreezes -= used
         streak = alive ? streak + 1 : 1
         lastPracticeDay = Calendar.current.startOfDay(for: .now)
+        practiceDays.insert(TimingDay.key(for: .now))
         let earned = streak.isMultiple(of: 7) && streakFreezes < Self.maxFreezes
         if earned { streakFreezes += 1 }
         return StreakUpdate(streak: streak, freezesUsed: used, earnedFreeze: earned)
@@ -308,6 +375,9 @@ final class GameState {
         cloud.set(lastPracticeDay?.timeIntervalSince1970 ?? 0, forKey: "lastPracticeDay")
         cloud.set(try? JSONEncoder().encode(customStages), forKey: "customStages")
         cloud.set(Array(deletedStages), forKey: "deletedStages")
+        cloud.set(Array(practiceDays), forKey: "practiceDays")
+        cloud.set(trainerGoals.map { Int64($0) }, forKey: "trainerGoals")
+        cloud.set(pricesPaid, forKey: "pricesPaid")
     }
 
     /// Merges what another device saved. Nothing is ever lost: the best stars win,
@@ -337,6 +407,13 @@ final class GameState {
             }
         }
 
+        let days = practiceDays.union(cloud.array(forKey: "practiceDays") as? [String] ?? [])
+        if days != practiceDays { practiceDays = days }
+        let goals = trainerGoals.union((cloud.array(forKey: "trainerGoals") as? [Int64] ?? []).map { Int($0) })
+        if goals != trainerGoals { trainerGoals = goals }
+        // The higher price wins, so a merge can never hand out coins.
+        let paid = pricesPaid.merging(cloud.dictionary(forKey: "pricesPaid") as? [String: Int] ?? [:], uniquingKeysWith: max)
+        if paid != pricesPaid { pricesPaid = paid }
         let deleted = deletedStages.union(cloud.array(forKey: "deletedStages") as? [String] ?? [])
         if deleted != deletedStages { deletedStages = deleted }
         let remoteStages: [CustomStage] = Self.loadCodable(cloud.data(forKey: "customStages")) ?? []

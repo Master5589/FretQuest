@@ -206,6 +206,9 @@ struct ChallengeView: View {
                 ? "Microphone access is off, so you are on the touch fretboard. You can allow it in Settings."
                 : "No microphone was found, so you are on the touch fretboard."
             game.inputMode = .touch
+        } else if game.tuning != .standard {
+            // Stages are written for standard tuning; a guitar left in Drop D gets its low notes marked wrong.
+            notice = "Your tuner is set to \(game.tuning.title). This stage is in standard tuning, so tune back first or some notes will be marked wrong."
         } else if let limit = level.micTempoLimit {
             notice = "Through the mic this strum is checked at \(limit) BPM, the fastest the mic can follow. On the touch strum bar it runs at \(level.bpm ?? limit)."
         } else {

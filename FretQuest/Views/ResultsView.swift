@@ -23,6 +23,14 @@ struct ResultsView: View {
     @State private var starsShown = 0
     @State private var shareImage: Image?
 
+    /// The words that go with a shared picture: the store link, and the stage's code if a player made it.
+    private var shareMessage: String {
+        var text = "I just played \(level.title) on FretQuest, the free app that listens to your real \(level.track.noun)."
+        if let code = level.shareCode { text += " Play my stage: \(code)" }
+        if let store = AppLinks.appStore { text += " \(store.absoluteString)" }
+        return text
+    }
+
     /// How early or late this run's notes landed, on average, in milliseconds.
     /// Only for real-instrument runs: a tap on glass has its own delay.
     private var lean: Int? {
@@ -146,7 +154,16 @@ struct ResultsView: View {
                     .font(.game(.footnote, weight: .semibold))
                     .frame(maxWidth: .infinity)
             }
-            if let newStreak { streakNote(newStreak) }
+            if let newStreak {
+                streakNote(newStreak)
+                HStack(spacing: 8) {
+                    CoinLabel(amount: GameState.coinsPerDay, prefix: "+")
+                    Text("for practising today. Every day you play pays.")
+                        .font(.game(.footnote, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .combine)
+            }
             if level.isCustom {
                 EmptyView()
             } else if coinsEarned > 0 {
@@ -231,7 +248,7 @@ struct ResultsView: View {
                     .buttonStyle(ArcadeButtonStyle(color: .white.opacity(0.25), textColor: .white))
                 }
                 if session.passed, let shareImage {
-                    ShareLink(item: shareImage,
+                    ShareLink(item: shareImage, message: Text(shareMessage),
                               preview: SharePreview("\(level.title) on FretQuest", image: shareImage)) {
                         Label("Share", systemImage: "square.and.arrow.up")
                             .frame(maxWidth: .infinity)

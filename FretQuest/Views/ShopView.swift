@@ -36,7 +36,7 @@ struct ShopView: View {
                     .pickerStyle(.segmented)
 
                     Text(shelf == .backgrounds
-                         ? "Clear stages to earn coins: \(GameState.coinsPerStar) for every new star."
+                         ? "Earn coins by playing: \(GameState.coinsPerStar) for every new star, \(GameState.coinsPerDay) for every day you practise, and \(GameState.coinsPerTrainerGoal) for each stage you take to full speed in the speed trainer."
                          : "Skins change the fretboard you play on in every stage. Each is inspired by a famous style of guitar.")
                         .font(.game(.footnote, weight: .semibold))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -90,7 +90,7 @@ struct ShopView: View {
                    presenting: tooExpensive) { _ in
                 Button("OK", role: .cancel) {}
             } message: { item in
-                Text("\(item.name) costs \(item.price) coins and you have \(game.coins). Earn three stars on \(stagesNeeded(for: item.price)) to afford it.")
+                Text("\(item.name) costs \(item.price) coins and you have \(game.coins). Keep playing: new stars, daily practice and speed-trainer goals all pay. That's about \(stagesNeeded(for: item.price)) at three stars, or \(daysNeeded(for: item.price)) of practice.")
             }
         }
     }
@@ -105,6 +105,11 @@ struct ShopView: View {
         Item(id: skin.id, name: skin.name, price: skin.price, owned: game.owns(skin),
              inUse: game.skinID == skin.id,
              use: { game.skinID = skin.id }, buy: { _ = game.buy(skin) })
+    }
+
+    private func daysNeeded(for price: Int) -> String {
+        let days = Int((Double(price - game.coins) / Double(GameState.coinsPerDay)).rounded(.up))
+        return days == 1 ? "1 day" : "\(days) days"
     }
 
     private func stagesNeeded(for price: Int) -> String {

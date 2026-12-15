@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// A square picture of a cleared stage for posting: stars, streak and timing.
+/// A square picture of a cleared stage for posting: stars, streak and timing, plus
+/// where to get the app and, for a player-made stage, the code to play it.
 /// It is drawn on the device and handed to the share sheet; nothing is uploaded by the app.
 struct ShareCard: View {
     let level: Level
@@ -49,8 +50,19 @@ struct ShareCard: View {
                     }
                 }
                 .font(.system(size: 17, weight: .bold, design: .rounded))
+                Spacer(minLength: 0)
+                if let code = level.shareCode {
+                    Text("Play it yourself: \(code)")
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .lineLimit(3)
+                        .multilineTextAlignment(.center)
+                        .opacity(0.9)
+                }
+                Text("Free on the App Store · No sign-up")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(theme.accent)
             }
-            .padding(28)
+            .padding(24)
         }
         .foregroundStyle(.white)
         .frame(width: 360, height: 360)
@@ -64,4 +76,11 @@ struct ShareCard: View {
         renderer.scale = 3
         return renderer.uiImage.map { Image(uiImage: $0) }
     }
+}
+
+/// Links that go out with shared pictures.
+enum AppLinks {
+    /// The App Store page. Fill in the app's id once App Store Connect assigns it
+    /// (https://apps.apple.com/app/id0000000000); until then, shares go out without a link.
+    static let appStore: URL? = nil
 }

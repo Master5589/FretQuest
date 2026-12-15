@@ -77,7 +77,7 @@ extension Level {
         ].compactMap { $0 }
     }
 
-    /// The headline set: the hardest riffs at full tempo, then shred showpieces from the classical repertoire.
+    /// The headline set: classical shred pieces as bonus stages, then the hardest riffs, ending on an original final boss.
     static var electricHeadline: [Level] {
         let riffs: [Level?] = [
             riff("Headliner", "star.circle.fill", "A full lead line at stadium tempo.",
@@ -93,9 +93,13 @@ extension Level {
                  "G major pentatonic, the sound of southern rock, climbing to the top and home again.",
                  "G3 A3 B3 D4 E4 G4 E4 D4 B3 A3 G3 G3"),
         ]
+        // Classical shred pieces come first, as bonus stages; the course ends on an original riff.
         let showpieces: [Level?] = [Song.bumblebee, .invention8, .littleFugue, .valkyries].map { song in
-            melody(song.title, song.symbol, song.skill, song.name, song.about, song.notes, beats: song.beats, overdrive: true)
+            melody("Bonus: \(song.title)", song.symbol, song.skill, song.name, song.about, song.notes, beats: song.beats, overdrive: true)
         }
-        return (riffs + showpieces).compactMap { $0 }
+        let finalBoss = riff("Final Boss: The Encore", "crown.fill", "Everything at once: riff, run and gallop, with no break.",
+                             "The last stage. Up the E minor pentatonic to the top of the box, back down through the riff, then home on the low strings. Play it like the crowd is calling you back.",
+                             "E2 G2 A2 B2 D3 E3 G3 A3 B3 A3 G3 E3 D3 B2 A2 G2 E2 E3 D3 B2 A2 B2 G2 E2")
+        return (showpieces + riffs + [finalBoss]).compactMap { $0 }
     }
 }

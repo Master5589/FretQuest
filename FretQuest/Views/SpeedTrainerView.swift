@@ -140,10 +140,13 @@ struct SpeedTrainerView: View {
         if clean {
             cleanPasses += 1
             if bpm >= target {
+                let coins = game.reachTrainerGoal(level)
                 lastResult = "Clean at the full \(target) BPM. Take it back to the whole stage."
+                    + (coins > 0 ? " +\(coins) coins for reaching full speed." : "")
                 isRunning = false
                 return
             }
+            game.addTrainerGain(min(target, bpm + Self.step) - bpm)
             bpm = min(target, bpm + Self.step)
             lastResult = "Clean! Up to \(bpm) BPM."
         } else {

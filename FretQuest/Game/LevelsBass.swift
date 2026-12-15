@@ -99,8 +99,7 @@ extension Level {
                    "A1 C#2 E2 F#2 D2 F#2 A2 B2 A1 C#2 E2 F#2 E2 G#2 B2 C#2"),
         ]
         return runs.compactMap { $0 }
-            + [Song.scarborough, .goodKing, .christmasTree, .weWish, .godRest, .oCome,
-               .firstNoel, .hark, .surprise, .lullaby, .goingHome, .morningMood].flatMap(songStages)
+            + ([Song.scarborough] + Song.campfire + [.surprise, .lullaby, .goingHome, .morningMood]).flatMap(songStages)
     }
 
     // MARK: Hard · The Festival

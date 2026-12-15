@@ -73,6 +73,9 @@ final class ChallengeSession {
     @ObservationIgnored private var settling = 0
     /// True when the wait for a new pluck is because older sound shares a note with this step.
     @ObservationIgnored private var oldSoundShared = false
+    /// True when this step strums the same chord as the one before. The chord is already known to be
+    /// right, so a fresh strum landing is enough: no need to wait to recognise the chord again.
+    @ObservationIgnored private var repeatStrum = false
     /// True just after a step was skipped: whatever is sounding right now is too old to count.
     @ObservationIgnored private var staleChecks = 0
 
@@ -233,6 +236,12 @@ final class ChallengeSession {
             steadiest = min(steadiest, probe)
             guard louder || brighter || targetLouder || disturbed else { return }
             needsAttack = false
+            if repeatStrum {
+                // Same chord again: the new strum itself is the step. Judging the chord would
+                // take another third of a second, which is what held fast strumming back.
+                heardCurrentStep(at: frame.time - Self.strumDelay)
+                return
+            }
             // Give the new sound a moment to fill the slice being judged.
             // Chords are judged over a longer slice than single notes.
             if case .chord = current { settling = 4 } else { settling = 2 }
@@ -293,6 +302,8 @@ final class ChallengeSession {
 
     /// Chords are judged over a longer stretch of sound, so they take longer to recognise.
     static let chordDelay = 0.11
+    /// A strum shows up as a jump in sound within one slice of audio, about 46 ms; on average half of that has passed.
+    static let strumDelay = 0.025
 
     private func heardCurrentStep(at time: Double) {
         // When older sound shares a note with this step, a detection well ahead
@@ -351,6 +362,11 @@ final class ChallengeSession {
         strummed = []
         nudge = nil
         rightStreak = 0; wrongStreak = 0; countedWrongNote = -1
+        if case .chord(let last) = finished, case .chord(let next) = current, last == next, wasPlayed {
+            repeatStrum = true
+        } else {
+            repeatStrum = false
+        }
         needsAttack = oldSoundCouldPass(from: finished, to: current)
         oldSoundShared = needsAttack
         staleChecks = wasPlayed ? 0 : 2

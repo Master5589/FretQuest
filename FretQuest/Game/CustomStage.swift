@@ -129,6 +129,7 @@ struct CustomStage: Codable, Identifiable, Equatable {
             startFret: start, fretCount: width, bpm: bpm)
         level.id = -abs(id.hashValue % 1_000_000) - 1
         level.customTrack = track
+        level.shareCode = code
         return level
     }
 }

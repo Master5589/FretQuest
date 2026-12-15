@@ -29,9 +29,11 @@ enum PracticeReminder {
             content.title = "Time to play"
             // Only mention the streak on the one day it can still be saved.
             let streakAlive = game.lastPracticeDay.flatMap { calendar.dateComponents([.day], from: $0, to: day).day } == 1
+            // A named next step is easier to start than "practise".
+            let next = game.nextLevel.map { "Stage \($0.number): \($0.title) is waiting." }
             content.body = streakAlive
-                ? "Play one stage to keep your \(game.streak)-day streak going."
-                : "Five minutes with your \(game.track.noun) today keeps the progress coming."
+                ? "Play one stage to keep your \(game.streak)-day streak going." + (next.map { " " + $0 } ?? "")
+                : next ?? "Five minutes with your \(game.track.noun) today keeps the progress coming."
             content.sound = .default
 
             let when = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fire)

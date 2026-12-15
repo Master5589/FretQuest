@@ -92,6 +92,12 @@ enum Step {
         }
     }
 
+    /// True when both steps strum the same chord.
+    func sameChord(as other: Step) -> Bool {
+        if case .chord(let a) = self, case .chord(let b) = other { return a == b }
+        return false
+    }
+
     var pitchClasses: Set<Int> {
         switch self {
         case .note(let position): return [Pitch.pitchClass(position.midi)]
@@ -122,7 +128,8 @@ struct LessonCard {
 }
 
 struct Level: Identifiable {
-    var id = 0                // the course's number times 1000, plus the stage number; set when the course is assembled
+    var id = 0                // fixed for good: worked out from the course and the title; see `Level.id`
+    var number = 0            // the stage's place in its course, from 1; set when the course is assembled
     var tier = Tier.easy      // set when the course is assembled
     let title: String
     let symbol: String        // SF Symbol name
@@ -148,15 +155,46 @@ struct Level: Identifiable {
     /// Set only on stages players make themselves, which have no place in a course.
     var customTrack: Track?
 
-    /// Course stages are numbered 1001 and up for electric, 2001 for acoustic, 3001 for ukulele and 4001 for bass.
-    static func id(_ track: Track, _ number: Int) -> Int { (track.index + 1) * 1000 + number }
+    /// A stage's id never changes once it ships, so stars stay on the right stage when stages
+    /// are added or moved. It comes from the course and the title (which the tests keep unique),
+    /// never from the stage's position. Renaming a shipped stage would move its stars: the
+    /// stage-key test fails if one disappears.
+    static func id(_ track: Track, _ title: String) -> Int {
+        var hash: UInt32 = 2_166_136_261                   // FNV-1a: the same on every device and every launch
+        for byte in title.utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
+        return (track.index + 1) * 1_000_000 + Int(hash % 1_000_000)
+    }
 
     var track: Track {
         if let customTrack { return customTrack }
-        return Track.allCases[min(max(id / 1000 - 1, 0), Track.allCases.count - 1)]
+        return Track.allCases[min(max(id / 1_000_000 - 1, 0), Track.allCases.count - 1)]
     }
-    var number: Int { id % 1000 }
     var isCustom: Bool { customTrack != nil }
+    /// Stages players made: the code that lets someone else play it.
+    var shareCode: String?
+    /// A seasonal bonus stage: shown only around the holidays, outside the course, and not scored.
+    var isHoliday = false
+
+    /// Is it the holiday season (December 1 to January 6)?
+    static var isHolidaySeason: Bool {
+        let parts = Calendar.current.dateComponents([.month, .day], from: .now)
+        return parts.month == 12 || (parts.month == 1 && (parts.day ?? 0) <= 6)
+    }
+
+    /// Christmas songs as bonus stages for an instrument. They sit outside the course, so
+    /// stars, unlocks and stage numbers never depend on the time of year.
+    static func holiday(for track: Track) -> [Level] {
+        Tuning.using(track.instrument) {
+            Song.carols.flatMap(songStages).map { stage in
+                var level = stage
+                level.id = -Level.id(track, stage.title)
+                level.customTrack = track
+                level.isHoliday = true
+                level.bpm = nil
+                return level
+            }
+        }
+    }
     var tone: StringSynth.Tone { track == .electric ? (overdrive ? .overdrive : .clean) : Self.tone(for: track) }
     static func tone(for track: Track) -> StringSynth.Tone {
         switch track {
@@ -254,7 +292,8 @@ struct Level: Identifiable {
         for (tier, levels, tempos) in tiers {
             for (position, original) in levels.enumerated() {
                 var level = original
-                level.id = Level.id(track, all.count + 1)
+                level.number = all.count + 1
+                level.id = Level.id(track, level.title)
                 level.tier = tier
                 if tier.isTimed {
                     let progress = Double(position) / Double(max(levels.count - 1, 1))
@@ -263,8 +302,12 @@ struct Level: Identifiable {
                     let shortest = level.steps.indices.map { level.length(ofStep: $0) }.min() ?? 1
                     let limit = Int(120 * shortest)
                     if level.strokes != nil {
-                        // Strums keep the tier's climbing tempo; only mic runs are held to the limit.
-                        level.micTempoLimit = tempo > limit ? limit : nil
+                        // Strums keep the tier's climbing tempo. Through the mic, a strum of the same chord
+                        // only has to be heard landing (about 0.2 s), but a new chord has to be recognised (0.5 s).
+                        let changes = level.steps.indices.filter { $0 == 0 || !level.steps[$0].sameChord(as: level.steps[$0 - 1]) }
+                        let shortestChange = changes.map { level.length(ofStep: $0) }.min() ?? 1
+                        let micLimit = min(Int(120 * shortestChange), Int(300 * shortest))
+                        level.micTempoLimit = tempo > micLimit ? micLimit : nil
                     } else {
                         tempo = min(tempo, limit)
                     }
